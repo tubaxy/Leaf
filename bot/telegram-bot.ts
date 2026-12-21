@@ -1,5 +1,5 @@
 /**
- * Leaf | তারু — Standalone Telegram Bot (VPS Polling Mode)
+ * Leaf | তরু — Standalone Telegram Bot (VPS Polling Mode)
  * Run on your VPS with: npm run bot  (or via PM2: pm2 start "npm run bot" --name leaf-bot)
  * Zero extra bot dependencies required (uses native Node 18+ fetch).
  */
@@ -68,7 +68,7 @@ async function handleUpdate(update: {
     await tgCall('sendMessage', {
       chat_id: chatId,
       text:
-        `🌿 স্বাগতম Leaf | তারু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
+        `🌿 স্বাগতম Leaf | তরু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
         refLine +
         `💰 আপনার ব্যালেন্স: ৳${data.user.balanceBdt.toFixed(2)}\n` +
         `👥 প্রতি সফল রেফারে: ৳10\n` +
@@ -76,13 +76,13 @@ async function handleUpdate(update: {
         `নিচের বাটনে ক্লিক করে Mini App ওপেন করুন:`,
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🌿 Open Leaf | তারু', web_app: { url: MINI_APP_URL } }],
+          [{ text: '🌿 Open Leaf | তরু', web_app: { url: MINI_APP_URL } }],
           [
             {
               text: '👥 Invite Friends (৳10 / Refer)',
               url: `https://t.me/share/url?url=${encodeURIComponent(
                 makeReferralLink(data.user.referralCode),
-              )}&text=${encodeURIComponent('Join Leaf | তারু and earn Taka daily with ads & tasks!')}`,
+              )}&text=${encodeURIComponent('Join Leaf | তরু and earn Taka daily with ads & tasks!')}`,
             },
           ],
         ],
@@ -125,7 +125,7 @@ async function handleUpdate(update: {
 
 async function poll() {
   let offset = 0;
-  console.log('Leaf | তারু Telegram bot polling started...');
+  console.log('Leaf | তরু Telegram bot polling started...');
   while (true) {
     try {
       const data = await tgCall('getUpdates', { offset, timeout: 25 });

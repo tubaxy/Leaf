@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUpRight, CheckCircle2, Clock, Wallet } from 'lucide-react';
 import {
   MIN_WITHDRAW_BDT,
+  MIN_WITHDRAW_REFERRALS,
   STAR_RATE_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
@@ -42,6 +43,12 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
 
     if (numericAmount < method.minBdt) {
       setLocalError(`Minimum withdrawal for ${method.name} is ৳${method.minBdt}.`);
+      return;
+    }
+    if (user.referralCount < MIN_WITHDRAW_REFERRALS) {
+      setLocalError(
+        `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw (আপনার রেফার: ${user.referralCount}/${MIN_WITHDRAW_REFERRALS}).`,
+      );
       return;
     }
     if (numericAmount > user.balanceBdt) {
@@ -176,20 +183,32 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
           />
         </div>
 
-        {/* Live Conversion */}
+        {/* Withdrawal Requirement & Rate Summary */}
         <div className="relative z-10 space-y-1.5 rounded-xl border border-[#CBE4D0] bg-gradient-to-r from-[#F4FBF5] to-[#E6F6EA] px-4 py-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#506C5B]">
-              You will receive ({method.nameBn})
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#0C2316]">
+              Min Withdraw ৳{MIN_WITHDRAW_BDT} · Need {MIN_WITHDRAW_REFERRALS} Referrals
             </span>
-            <span className="text-sm font-extrabold text-[#15803D] tabular-nums">
-              {receivePreview}
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                user.referralCount >= MIN_WITHDRAW_REFERRALS
+                  ? 'bg-[#DCFCE7] text-[#15803D]'
+                  : 'bg-[#FEF3C7] text-[#B45309]'
+              }`}
+            >
+              Ref: {user.referralCount}/{MIN_WITHDRAW_REFERRALS}
             </span>
           </div>
+          {method.id === 'binance' && (
+            <div className="flex items-center justify-between border-t border-[#D2E8D6] pt-1.5 text-[11px] font-medium text-[#B45309] tabular-nums">
+              <span>Estimated USDT</span>
+              <span className="font-bold">{receivePreview}</span>
+            </div>
+          )}
           {method.id === 'telegram_stars' && (
             <div className="flex items-center justify-between border-t border-[#D2E8D6] pt-1.5 text-[11px] font-medium text-[#0369A1] tabular-nums">
               <span>দাম: প্রতি ১ Star = ৳{STAR_RATE_BDT.toFixed(2)}</span>
-              <span>
+              <span className="font-bold">
                 ৳{numericAmount > 0 ? numericAmount : MIN_WITHDRAW_BDT} ={' '}
                 {Math.floor((numericAmount > 0 ? numericAmount : MIN_WITHDRAW_BDT) / STAR_RATE_BDT)}{' '}
                 ★

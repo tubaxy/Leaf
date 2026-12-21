@@ -7,7 +7,7 @@ interface LeafWatermarkProps {
 
 /**
  * Subtle botanical leaf-vein watermark placed inside corners of cards
- * so every surface carries the Leaf | তারু (পাতা) visual signature.
+ * so every surface carries the Leaf | তরু (পাতা) visual signature.
  */
 export const LeafWatermark: React.FC<LeafWatermarkProps> = ({
   className = 'h-24 w-24 -right-4 -bottom-4',

@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import {
+  MIN_WITHDRAW_REFERRALS,
   REFERRAL_BONUS_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
@@ -11,6 +12,7 @@ import {
   type AdminStats,
   type AdminUserRow,
   type AppBootstrapPayload,
+  type AppSettings,
   type ReferralEntry,
   type TaskCategory,
   type TaskItem,
@@ -65,6 +67,353 @@ interface LocalDbSchema {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'local-db.json');
+const SETTINGS_FILE = path.join(DATA_DIR, 'app-settings.json');
+
+const EMPTY_APP_SETTINGS: AppSettings = {
+  supportUrl: '',
+  channelUrl: '',
+  paymentGroupUrl: '',
+  channelChatId: '',
+  paymentGroupChatId: '',
+  globalNotice: '',
+};
+
+function sanitizeHttpUrl(raw: unknown): { ok: boolean; value: string } {
+  if (typeof raw !== 'string') return { ok: true, value: '' };
+  const trimmed = raw.trim().slice(0, 400);
+  if (!trimmed) return { ok: true, value: '' };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { ok: false, value: '' };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, value: '' };
+  }
+}
+
+function sanitizeChatId(raw: unknown): { ok: boolean; value: string } {
+  if (typeof raw !== 'string') return { ok: true, value: '' };
+  const trimmed = raw.trim().slice(0, 64);
+  if (!trimmed) return { ok: true, value: '' };
+  if (/^(-?\d{5,20}|@[a-zA-Z0-9_]{4,32})$/.test(trimmed)) {
+    return { ok: true, value: trimmed };
+  }
+  return { ok: false, value: '' };
+}
+
+function resolveTelegramChatIdentifier(url: string, explicitChatId?: string): string | null {
+  const cleanExplicit = sanitizeChatId(explicitChatId).value;
+  if (cleanExplicit) return cleanExplicit;
+  const cleanUrl = url.trim();
+  if (!cleanUrl) return null;
+  const match = cleanUrl.match(/^https?:\/\/(?:t\.me|telegram\.me)\/([a-zA-Z0-9_]{4,32})\/?(?:\?.*)?$/i);
+  if (match) {
+    const slug = match[1].toLowerCase();
+    if (!['share', 'joinchat', 'addstickers', 'addtheme', 's', 'c'].includes(slug)) {
+      return `@${match[1]}`;
+    }
+  }
+  return null;
+}
+
+function escapeTelegramHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function maskTelegramId(id: number): string {
+  const s = String(id || '');
+  if (s.length <= 4) return '****';
+  return `${s.slice(0, 3)}****${s.slice(-3)}`;
+}
+
+function maskAccountNumber(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '****';
+  if (clean.startsWith('@')) {
+    const handle = clean.slice(1);
+    if (handle.length <= 3) return `@${handle[0] || '*'}***`;
+    return `@${handle.slice(0, 2)}***${handle.slice(-2)}`;
+  }
+  if (clean.length <= 5) return `${clean.slice(0, 1)}****`;
+  return `${clean.slice(0, 3)}****${clean.slice(-3)}`;
+}
+
+async function checkUserJoinedChannel(
+  botToken: string,
+  chatId: string,
+  telegramId: number,
+): Promise<'joined' | 'missing' | 'unknown'> {
+  try {
+    const url = `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(
+      chatId,
+    )}&user_id=${encodeURIComponent(String(telegramId))}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      description?: string;
+      result?: { status?: string; is_member?: boolean };
+    };
+    if (!data.ok || !data.result) {
+      console.warn(`getChatMember skipped (${chatId}):`, data.description || 'unknown error');
+      return 'unknown';
+    }
+    const status = data.result.status || '';
+    if (status === 'creator' || status === 'administrator' || status === 'member') {
+      return 'joined';
+    }
+    if (status === 'restricted' && data.result.is_member) {
+      return 'joined';
+    }
+    return 'missing';
+  } catch (err) {
+    console.warn(`getChatMember network error (${chatId}):`, err instanceof Error ? err.message : err);
+    return 'unknown';
+  }
+}
+
+async function verifyRequiredChannelsJoined(
+  telegramId: number,
+  settings: AppSettings,
+): Promise<{ ok: boolean; error?: string }> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken || telegramId <= 0) return { ok: true };
+
+  const channelChat = resolveTelegramChatIdentifier(settings.channelUrl, settings.channelChatId);
+  const paymentChat = resolveTelegramChatIdentifier(
+    settings.paymentGroupUrl,
+    settings.paymentGroupChatId,
+  );
+
+  const checks: Array<{ label: string; chatId: string }> = [];
+  if (channelChat) checks.push({ label: 'Official Channel', chatId: channelChat });
+  if (paymentChat && paymentChat !== channelChat) {
+    checks.push({ label: 'Payment Group', chatId: paymentChat });
+  }
+  if (checks.length === 0) return { ok: true };
+
+  const results = await Promise.all(
+    checks.map(async (c) => ({
+      label: c.label,
+      state: await checkUserJoinedChannel(botToken, c.chatId, telegramId),
+    })),
+  );
+
+  const missing = results.filter((r) => r.state === 'missing');
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      error:
+        'উইথড্র করতে অবশ্যই অফিসিয়াল TG Channel এবং Payment Group — দুটিতেই জয়েন থাকতে হবে।',
+    };
+  }
+  return { ok: true };
+}
+
+async function postWithdrawalToPaymentGroup(params: {
+  userName: string;
+  telegramId: number;
+  method: WithdrawMethodId;
+  amountBdt: number;
+  receiveLabel: string;
+  accountNumber: string;
+  status: 'pending' | 'paid';
+}): Promise<void> {
+  try {
+    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    if (!botToken) return;
+
+    const settings = await getAppSettings();
+    const chatId = resolveTelegramChatIdentifier(
+      settings.paymentGroupUrl,
+      settings.paymentGroupChatId,
+    );
+    if (!chatId) return;
+
+    const methodCfg = WITHDRAW_METHODS.find((m) => m.id === params.method);
+    const methodName = methodCfg?.name || params.method;
+    const botUsername = (process.env.BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
+    const miniAppShortName = (process.env.MINI_APP_SHORT_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
+    const appLink = `https://t.me/${botUsername}/${miniAppShortName}`;
+
+    const isPaid = params.status === 'paid';
+    const heading = isPaid
+      ? '<b>✅ Withdrawal Approved &amp; Paid</b>'
+      : '<b>🟡 New Withdrawal Request</b>';
+    const statusLine = isPaid ? '✅ Paid (Approved)' : '🟡 Pending';
+    const extraReceive =
+      params.method === 'telegram_stars' || params.method === 'binance'
+        ? ` (${escapeTelegramHtml(params.receiveLabel)})`
+        : '';
+
+    const text =
+      `${heading}\n\n` +
+      `👤 <b>Name:</b> ${escapeTelegramHtml(params.userName || 'Member')}\n` +
+      `🆔 <b>User ID:</b> <code>${escapeTelegramHtml(maskTelegramId(params.telegramId))}</code>\n` +
+      `💳 <b>Method:</b> ${escapeTelegramHtml(methodName)}\n` +
+      `💰 <b>Amount:</b> ৳${params.amountBdt.toFixed(2)}${extraReceive}\n` +
+      `📱 <b>Account:</b> <code>${escapeTelegramHtml(maskAccountNumber(params.accountNumber))}</code>\n` +
+      `📌 <b>Status:</b> ${statusLine}`;
+
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(6000),
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: [[{ text: '🌿 Open Leaf | তরু', url: appLink }]],
+        },
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      console.warn('Payment group post failed:', res.status, body.slice(0, 200));
+    }
+  } catch (err) {
+    console.warn('Payment group post error:', err instanceof Error ? err.message : err);
+  }
+}
+
+function loadLocalSettings(): AppSettings {
+  try {
+    if (!fs.existsSync(SETTINGS_FILE)) return { ...EMPTY_APP_SETTINGS };
+    const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) as Partial<AppSettings>;
+    return {
+      supportUrl: sanitizeHttpUrl(parsed.supportUrl).value,
+      channelUrl: sanitizeHttpUrl(parsed.channelUrl).value,
+      paymentGroupUrl: sanitizeHttpUrl(parsed.paymentGroupUrl).value,
+      channelChatId: sanitizeChatId(parsed.channelChatId).value,
+      paymentGroupChatId: sanitizeChatId(parsed.paymentGroupChatId).value,
+      globalNotice: typeof parsed.globalNotice === 'string' ? parsed.globalNotice.trim().slice(0, 600) : '',
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
+    };
+  } catch {
+    return { ...EMPTY_APP_SETTINGS };
+  }
+}
+
+function saveLocalSettings(settings: AppSettings): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmp = `${SETTINGS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2), 'utf8');
+  fs.renameSync(tmp, SETTINGS_FILE);
+}
+
+export async function getAppSettings(): Promise<AppSettings> {
+  const local = loadLocalSettings();
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+      if (!error && data) {
+        return {
+          supportUrl: sanitizeHttpUrl(data.support_url).value,
+          channelUrl: sanitizeHttpUrl(data.channel_url).value,
+          paymentGroupUrl: sanitizeHttpUrl(data.payment_group_url).value,
+          channelChatId:
+            sanitizeChatId(data.channel_chat_id).value || local.channelChatId || '',
+          paymentGroupChatId:
+            sanitizeChatId(data.payment_group_chat_id).value || local.paymentGroupChatId || '',
+          globalNotice:
+            typeof data.global_notice === 'string'
+              ? data.global_notice.trim().slice(0, 600)
+              : '',
+          updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
+        };
+      }
+    } catch {
+      // Fallback to local file if app_settings table is not yet created
+    }
+  }
+  return local;
+}
+
+export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
+  ok: boolean;
+  error?: string;
+  settings?: AppSettings;
+}> {
+  const support = sanitizeHttpUrl(input.supportUrl);
+  const channel = sanitizeHttpUrl(input.channelUrl);
+  const payment = sanitizeHttpUrl(input.paymentGroupUrl);
+  const channelChat = sanitizeChatId(input.channelChatId);
+  const paymentChat = sanitizeChatId(input.paymentGroupChatId);
+  if (!support.ok) return { ok: false, error: 'Support link must start with https:// or http://' };
+  if (!channel.ok) return { ok: false, error: 'Telegram channel link must start with https:// or http://' };
+  if (!payment.ok) return { ok: false, error: 'Payment group link must start with https:// or http://' };
+  if (!channelChat.ok) {
+    return { ok: false, error: 'Channel Chat ID must be numeric (-100...) or @username' };
+  }
+  if (!paymentChat.ok) {
+    return { ok: false, error: 'Payment Group Chat ID must be numeric (-100...) or @username' };
+  }
+
+  const globalNotice =
+    typeof input.globalNotice === 'string' ? input.globalNotice.trim().slice(0, 600) : '';
+  const updatedAt = new Date().toISOString();
+  const nextSettings: AppSettings = {
+    supportUrl: support.value,
+    channelUrl: channel.value,
+    paymentGroupUrl: payment.value,
+    channelChatId: channelChat.value,
+    paymentGroupChatId: paymentChat.value,
+    globalNotice,
+    updatedAt,
+  };
+
+  saveLocalSettings(nextSettings);
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.from('app_settings').upsert(
+        {
+          id: 1,
+          support_url: nextSettings.supportUrl,
+          channel_url: nextSettings.channelUrl,
+          payment_group_url: nextSettings.paymentGroupUrl,
+          channel_chat_id: nextSettings.channelChatId,
+          payment_group_chat_id: nextSettings.paymentGroupChatId,
+          global_notice: nextSettings.globalNotice,
+          updated_at: updatedAt,
+        },
+        { onConflict: 'id' },
+      );
+      if (error) {
+        // Fallback if new chat_id columns haven't been added in Supabase yet
+        await supabase.from('app_settings').upsert(
+          {
+            id: 1,
+            support_url: nextSettings.supportUrl,
+            channel_url: nextSettings.channelUrl,
+            payment_group_url: nextSettings.paymentGroupUrl,
+            global_notice: nextSettings.globalNotice,
+            updated_at: updatedAt,
+          },
+          { onConflict: 'id' },
+        );
+      }
+    } catch {
+      // Already saved to local file fallback
+    }
+  }
+
+  return { ok: true, settings: nextSettings };
+}
 
 const SEED_TASKS: LocalDbTask[] = [
   {
@@ -450,6 +799,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       createdAt: String(w.created_at),
     }));
 
+    const settings = await getAppSettings();
     return {
       user,
       tasks,
@@ -461,6 +811,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       adsgramTaskBlockId,
       referralBonusBdt: REFERRAL_BONUS_BDT,
       referralJustApplied,
+      settings,
     };
   }
 
@@ -583,6 +934,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       createdAt,
     }));
 
+  const settings = await getAppSettings();
   return {
     user,
     tasks,
@@ -594,6 +946,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     adsgramTaskBlockId,
     referralBonusBdt: REFERRAL_BONUS_BDT,
     referralJustApplied,
+    settings,
   };
 }
 
@@ -684,16 +1037,27 @@ export async function createWithdrawalForUser(
   }
 
   const receiveLabel = formatReceiveLabel(method, normalizedAmount);
+  const settings = await getAppSettings();
+  const joinCheck = await verifyRequiredChannelsJoined(telegramId, settings);
+  if (!joinCheck.ok) {
+    return { ok: false, error: joinCheck.error };
+  }
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
     const { data: userRow } = await supabase
       .from('users')
-      .select('id, is_banned')
+      .select('id, is_banned, referral_count, first_name, last_name')
       .eq('telegram_id', telegramId)
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
     if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
+    if (Number(userRow.referral_count ?? 0) < MIN_WITHDRAW_REFERRALS) {
+      return {
+        ok: false,
+        error: `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw.`,
+      };
+    }
 
     const { data: result, error } = await supabase.rpc('request_withdrawal', {
       p_user_id: userRow.id,
@@ -705,6 +1069,15 @@ export async function createWithdrawalForUser(
     if (error || !result?.ok) {
       return { ok: false, error: result?.error || 'Could not process withdrawal.' };
     }
+    void postWithdrawalToPaymentGroup({
+      userName: `${String(userRow.first_name || 'Member')} ${String(userRow.last_name || '')}`.trim(),
+      telegramId,
+      method,
+      amountBdt: normalizedAmount,
+      receiveLabel,
+      accountNumber: cleanAccount,
+      status: 'pending',
+    });
     const payload = await ensureUserAndBootstrap({ telegramId });
     return { ok: true, payload };
   }
@@ -713,6 +1086,12 @@ export async function createWithdrawalForUser(
   const user = db.users.find((u) => u.telegramId === telegramId);
   if (!user) return { ok: false, error: 'User not found.' };
   if (user.isBanned) return { ok: false, error: 'Your account has been suspended.' };
+  if (user.referralCount < MIN_WITHDRAW_REFERRALS) {
+    return {
+      ok: false,
+      error: `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw.`,
+    };
+  }
 
   if (user.balanceBdt < normalizedAmount) {
     return { ok: false, error: 'Insufficient balance for this withdrawal.' };
@@ -733,6 +1112,15 @@ export async function createWithdrawalForUser(
   });
 
   saveLocalDb(db);
+  void postWithdrawalToPaymentGroup({
+    userName: `${user.firstName} ${user.lastName}`.trim() || 'Member',
+    telegramId: user.telegramId,
+    method,
+    amountBdt: normalizedAmount,
+    receiveLabel,
+    accountNumber: cleanAccount,
+    status: 'pending',
+  });
   const payload = await ensureUserAndBootstrap({ telegramId });
   return { ok: true, payload };
 }
@@ -978,10 +1366,12 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
       pendingWithdrawalsCount: pendingWithdrawals.length,
     };
 
+    const settings = await getAppSettings();
     return {
       stats,
       users: (userRows || []).map((r) => mapAdminUserRow(r as Record<string, unknown>)),
       pendingWithdrawals,
+      settings,
     };
   }
 
@@ -1037,6 +1427,7 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
       };
     });
 
+  const settings = await getAppSettings();
   return {
     stats: {
       totalUsers,
@@ -1047,6 +1438,7 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
     },
     users,
     pendingWithdrawals,
+    settings,
   };
 }
 
@@ -1171,7 +1563,7 @@ export async function adminProcessWithdrawal(
     const supabase = getSupabase();
     const { data: w } = await supabase
       .from('withdrawals')
-      .select('id, user_id, amount_bdt, status')
+      .select('id, user_id, method, amount_bdt, receive_label, account_number, status')
       .eq('id', withdrawalId)
       .maybeSingle();
 
@@ -1192,26 +1584,37 @@ export async function adminProcessWithdrawal(
       return { ok: false, error: 'Could not update withdrawal status.' };
     }
 
-    if (action === 'rejected') {
-      const { data: u } = await supabase
+    const { data: u } = await supabase
+      .from('users')
+      .select('id, telegram_id, first_name, last_name, balance_bdt, total_withdrawn_bdt')
+      .eq('id', w.user_id)
+      .maybeSingle();
+
+    if (action === 'rejected' && u) {
+      const refundAmount = Number(w.amount_bdt);
+      await supabase
         .from('users')
-        .select('id, balance_bdt, total_withdrawn_bdt')
-        .eq('id', w.user_id)
-        .maybeSingle();
-      if (u) {
-        const refundAmount = Number(w.amount_bdt);
-        await supabase
-          .from('users')
-          .update({
-            balance_bdt: Number((Number(u.balance_bdt) + refundAmount).toFixed(2)),
-            total_withdrawn_bdt: Math.max(
-              0,
-              Number((Number(u.total_withdrawn_bdt) - refundAmount).toFixed(2)),
-            ),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', u.id);
-      }
+        .update({
+          balance_bdt: Number((Number(u.balance_bdt) + refundAmount).toFixed(2)),
+          total_withdrawn_bdt: Math.max(
+            0,
+            Number((Number(u.total_withdrawn_bdt) - refundAmount).toFixed(2)),
+          ),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', u.id);
+    }
+
+    if (action === 'paid' && u) {
+      void postWithdrawalToPaymentGroup({
+        userName: `${String(u.first_name || 'Member')} ${String(u.last_name || '')}`.trim(),
+        telegramId: Number(u.telegram_id || 0),
+        method: w.method as WithdrawMethodId,
+        amountBdt: Number(w.amount_bdt),
+        receiveLabel: String(w.receive_label),
+        accountNumber: String(w.account_number),
+        status: 'paid',
+      });
     }
 
     return { ok: true };
@@ -1225,14 +1628,25 @@ export async function adminProcessWithdrawal(
   }
 
   w.status = action;
-  if (action === 'rejected') {
-    const u = db.users.find((user) => user.id === w.userId);
-    if (u) {
-      u.balanceBdt = Number((u.balanceBdt + w.amountBdt).toFixed(2));
-      u.totalWithdrawnBdt = Math.max(0, Number((u.totalWithdrawnBdt - w.amountBdt).toFixed(2)));
-    }
+  const u = db.users.find((user) => user.id === w.userId);
+  if (action === 'rejected' && u) {
+    u.balanceBdt = Number((u.balanceBdt + w.amountBdt).toFixed(2));
+    u.totalWithdrawnBdt = Math.max(0, Number((u.totalWithdrawnBdt - w.amountBdt).toFixed(2)));
   }
 
   saveLocalDb(db);
+
+  if (action === 'paid' && u) {
+    void postWithdrawalToPaymentGroup({
+      userName: `${u.firstName} ${u.lastName}`.trim() || 'Member',
+      telegramId: u.telegramId,
+      method: w.method,
+      amountBdt: w.amountBdt,
+      receiveLabel: w.receiveLabel,
+      accountNumber: w.accountNumber,
+      status: 'paid',
+    });
+  }
+
   return { ok: true };
 }

@@ -3,16 +3,22 @@ import {
   AlertCircle,
   ArrowLeft,
   Ban,
+  Bell,
   Check,
   CheckCircle2,
   Copy,
   Eye,
   EyeOff,
+  Headphones,
   Loader2,
   LogOut,
+  Megaphone,
+  MessageCircle,
   Plus,
   RefreshCw,
+  Save,
   Search,
+  Settings,
   ShieldCheck,
   Tv,
   Users,
@@ -23,6 +29,7 @@ import {
   WITHDRAW_METHODS,
   type AdminOverviewPayload,
   type AdminUserRow,
+  type AppSettings,
   type WithdrawMethodId,
 } from '../../shared/types.ts';
 import { getTelegramInitData, initTelegramWebApp, triggerHaptic } from '../lib/telegram.ts';
@@ -30,7 +37,7 @@ import { LeafLogo } from './LeafLogo.tsx';
 import { AmbientLeafBackdrop } from './LeafCardEffects.tsx';
 import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
-type AdminTab = 'users' | 'withdrawals';
+type AdminTab = 'users' | 'withdrawals' | 'settings';
 
 interface SessionResponse {
   authenticated: boolean;
@@ -79,6 +86,16 @@ export default function AdminPanel() {
   const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [settingsForm, setSettingsForm] = useState<AppSettings>({
+    supportUrl: '',
+    channelUrl: '',
+    paymentGroupUrl: '',
+    channelChatId: '',
+    paymentGroupChatId: '',
+    globalNotice: '',
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const showToast = useCallback((kind: 'success' | 'error', text: string) => {
@@ -124,6 +141,16 @@ export default function AdminPanel() {
           return;
         }
         setOverview(json);
+        if (json.settings) {
+          setSettingsForm({
+            supportUrl: json.settings.supportUrl || '',
+            channelUrl: json.settings.channelUrl || '',
+            paymentGroupUrl: json.settings.paymentGroupUrl || '',
+            channelChatId: json.settings.channelChatId || '',
+            paymentGroupChatId: json.settings.paymentGroupChatId || '',
+            globalNotice: json.settings.globalNotice || '',
+          });
+        }
       } catch {
         showToast('error', 'Network error while loading dashboard.');
       } finally {
@@ -166,6 +193,16 @@ export default function AdminPanel() {
             if (!cancelled && ovRes.ok) {
               const ovJson = (await ovRes.json()) as AdminOverviewPayload;
               setOverview(ovJson);
+              if (ovJson.settings) {
+                setSettingsForm({
+                  supportUrl: ovJson.settings.supportUrl || '',
+                  channelUrl: ovJson.settings.channelUrl || '',
+                  paymentGroupUrl: ovJson.settings.paymentGroupUrl || '',
+                  channelChatId: ovJson.settings.channelChatId || '',
+                  paymentGroupChatId: ovJson.settings.paymentGroupChatId || '',
+                  globalNotice: ovJson.settings.globalNotice || '',
+                });
+              }
             }
           } finally {
             if (!cancelled) setLoadingOverview(false);
@@ -365,6 +402,42 @@ export default function AdminPanel() {
     }
   };
 
+  const handleSaveSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify(settingsForm),
+      });
+      const json = (await res.json()) as { ok?: boolean; settings?: AppSettings; error?: string };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not save settings.');
+        return;
+      }
+      if (json.settings) {
+        setSettingsForm({
+          supportUrl: json.settings.supportUrl,
+          channelUrl: json.settings.channelUrl,
+          paymentGroupUrl: json.settings.paymentGroupUrl,
+          channelChatId: json.settings.channelChatId || '',
+          paymentGroupChatId: json.settings.paymentGroupChatId || '',
+          globalNotice: json.settings.globalNotice,
+        });
+        setOverview((prev) => (prev ? { ...prev, settings: json.settings } : prev));
+      }
+      triggerHaptic('success');
+      showToast('success', 'Settings saved successfully!');
+    } catch {
+      showToast('error', 'Network error while saving settings.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   if (sessionLoading) {
     return (
       <div className="leaf-canvas-bg flex min-h-screen flex-col items-center justify-center p-6 text-center">
@@ -386,7 +459,7 @@ export default function AdminPanel() {
               <LeafLogo size={42} animated />
             </div>
             <h1 className="mt-4 text-xl font-extrabold tracking-tight text-[#0C2316]">
-              Leaf | তারু Admin
+              Leaf | তরু Admin
             </h1>
             <p className="mt-1 text-xs text-[#506C5B]">
               Sign in with your admin password, or open inside Telegram from an authorized admin account.
@@ -471,7 +544,7 @@ export default function AdminPanel() {
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803D] hover:underline"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Leaf | তারু
+              Back to Leaf | তরু
             </a>
           </div>
         </div>
@@ -501,7 +574,7 @@ export default function AdminPanel() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="truncate text-base font-extrabold tracking-tight text-[#0C2316]">
-                  Leaf | তারু
+                  Leaf | তরু
                 </span>
                 <span className="rounded-md bg-[#E6F6EA] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#15803D]">
                   Admin
@@ -624,6 +697,18 @@ export default function AdminPanel() {
             >
               {stats.pendingWithdrawalsCount}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+              tab === 'settings'
+                ? 'leaf-tint-emerald text-white'
+                : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            <span>Settings</span>
           </button>
         </section>
 
@@ -956,6 +1041,172 @@ export default function AdminPanel() {
                 );
               })
             )}
+          </section>
+        )}
+
+        {/* Settings Tab */}
+        {tab === 'settings' && (
+          <section className="leaf-card p-5 sm:p-6">
+            <div className="flex items-center gap-2.5 border-b border-[#DCECE0] pb-4">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#16A34A] to-[#0F766E] text-white">
+                <Settings className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-base font-extrabold text-[#0C2316]">App Settings</h2>
+                <p className="text-xs text-[#506C5B]">
+                  Update support links, Telegram channels, and the global dashboard notice.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveSettings} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="setting-support-url"
+                  className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#0C2316]"
+                >
+                  <Headphones className="h-3.5 w-3.5 text-[#15803D]" />
+                  Support Link
+                </label>
+                <input
+                  id="setting-support-url"
+                  type="url"
+                  value={settingsForm.supportUrl}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({ ...prev, supportUrl: e.target.value }))
+                  }
+                  placeholder="https://t.me/your_support_username"
+                  className="h-11 w-full rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-sm text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="setting-channel-url"
+                  className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#0C2316]"
+                >
+                  <Megaphone className="h-3.5 w-3.5 text-[#0284C7]" />
+                  Telegram Channel Link
+                </label>
+                <input
+                  id="setting-channel-url"
+                  type="url"
+                  value={settingsForm.channelUrl}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({ ...prev, channelUrl: e.target.value }))
+                  }
+                  placeholder="https://t.me/your_channel"
+                  className="h-11 w-full rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-sm text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="setting-payment-url"
+                  className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#0C2316]"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 text-[#0F766E]" />
+                  Payment Group Link
+                </label>
+                <input
+                  id="setting-payment-url"
+                  type="url"
+                  value={settingsForm.paymentGroupUrl}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({ ...prev, paymentGroupUrl: e.target.value }))
+                  }
+                  placeholder="https://t.me/your_payment_group"
+                  className="h-11 w-full rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-sm text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="setting-channel-chat-id"
+                    className="mb-1 block text-xs font-semibold text-[#0C2316]"
+                  >
+                    Channel Chat ID <span className="font-normal text-[#506C5B]">(Optional)</span>
+                  </label>
+                  <input
+                    id="setting-channel-chat-id"
+                    type="text"
+                    value={settingsForm.channelChatId || ''}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, channelChatId: e.target.value }))
+                    }
+                    placeholder="-100xxxxxxxxxx or @channel"
+                    className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 font-mono text-xs text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="setting-payment-chat-id"
+                    className="mb-1 block text-xs font-semibold text-[#0C2316]"
+                  >
+                    Payment Group Chat ID <span className="font-normal text-[#506C5B]">(Optional)</span>
+                  </label>
+                  <input
+                    id="setting-payment-chat-id"
+                    type="text"
+                    value={settingsForm.paymentGroupChatId || ''}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, paymentGroupChatId: e.target.value }))
+                    }
+                    placeholder="-100xxxxxxxxxx or @group"
+                    className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 font-mono text-xs text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                  />
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#506C5B] sm:col-span-2">
+                  পাবলিক <span className="font-mono">https://t.me/username</span> লিংক দিলে অটো কাজ করে।
+                  প্রাইভেট চ্যানেল/গ্রুপ হলে বটকে Admin করে এখানে Numeric Chat ID (<span className="font-mono">-100...</span>) দিন।
+                </p>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label
+                    htmlFor="setting-global-notice"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-[#0C2316]"
+                  >
+                    <Bell className="h-3.5 w-3.5 text-[#D97706]" />
+                    Global Notice (Dashboard popup every 2 hours)
+                  </label>
+                  <span className="tabular-nums text-[11px] text-[#506C5B]">
+                    {settingsForm.globalNotice.length}/600
+                  </span>
+                </div>
+                <textarea
+                  id="setting-global-notice"
+                  rows={4}
+                  maxLength={600}
+                  value={settingsForm.globalNotice}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({ ...prev, globalNotice: e.target.value }))
+                  }
+                  placeholder="Leave empty to disable popup notice..."
+                  className="w-full rounded-xl border border-[#CBE6D0] bg-white p-3.5 text-sm leading-relaxed text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="leaf-btn-primary flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60 sm:w-auto sm:px-6"
+              >
+                {savingSettings ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4" />
+                    Save Settings
+                  </>
+                )}
+              </button>
+            </form>
           </section>
         )}
       </main>

@@ -7,7 +7,7 @@ interface LeafLogoProps {
 }
 
 /**
- * Animated SVG botanical leaf drawing icon (পাতা) for Leaf | তারু.
+ * Animated SVG botanical leaf drawing icon (পাতা) for Leaf | তরু.
  * Uses CSS stroke-dashoffset animation to sketch the outer contour,
  * midrib, and delicate veins before blooming softly into fresh leaf green.
  */
@@ -26,7 +26,7 @@ export const LeafLogo: React.FC<LeafLogoProps> = ({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={`${animated ? 'animate-leaf-sway' : ''} ${className}`}
-      aria-label="Leaf তারু logo"
+      aria-label="Leaf তরু logo"
     >
       <defs>
         <linearGradient id={gradId} x1="12" y1="52" x2="52" y2="10" gradientUnits="userSpaceOnUse">

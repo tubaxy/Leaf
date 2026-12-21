@@ -83,6 +83,16 @@ export interface WithdrawMethodConfig {
   logoUrl?: string;
 }
 
+export interface AppSettings {
+  supportUrl: string;
+  channelUrl: string;
+  paymentGroupUrl: string;
+  channelChatId?: string;
+  paymentGroupChatId?: string;
+  globalNotice: string;
+  updatedAt?: string;
+}
+
 export interface AppBootstrapPayload {
   user: UserProfile;
   tasks: TaskItem[];
@@ -95,6 +105,7 @@ export interface AppBootstrapPayload {
   referralBonusBdt: number;
   referralJustApplied?: boolean;
   isAdmin?: boolean;
+  settings?: AppSettings;
 }
 
 export interface AdminStats {
@@ -138,6 +149,7 @@ export interface AdminOverviewPayload {
   stats: AdminStats;
   users: AdminUserRow[];
   pendingWithdrawals: AdminPendingWithdrawal[];
+  settings?: AppSettings;
 }
 
 export function buildReferralLink(
@@ -153,6 +165,7 @@ export function buildReferralLink(
 export const REFERRAL_BONUS_BDT = 10;
 export const STAR_RATE_BDT = 2.5;
 export const MIN_WITHDRAW_BDT = 250;
+export const MIN_WITHDRAW_REFERRALS = 4;
 
 export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
   {

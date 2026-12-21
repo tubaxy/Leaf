@@ -35,6 +35,8 @@ import { TreeGameView } from './components/TreeGameView.tsx';
 import { WithdrawView } from './components/WithdrawView.tsx';
 import { ProfileView } from './components/ProfileView.tsx';
 import { AdsgramModal } from './components/AdsgramModal.tsx';
+import { GlobalNoticeModal } from './components/GlobalNoticeModal.tsx';
+import { SupportWidget } from './components/SupportWidget.tsx';
 
 const NAV_ITEMS: { id: TabKey; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
@@ -72,7 +74,7 @@ export default function App() {
         setError(null);
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : 'Unable to load Leaf | তারু.');
+        setError(err instanceof Error ? err.message : 'Unable to load Leaf | তরু.');
       })
       .finally(() => {
         setLoading(false);
@@ -194,7 +196,7 @@ export default function App() {
     if (!data) return;
     triggerHaptic('light');
     const url = buildReferralLink(data.botUsername, data.miniAppShortName, data.user.referralCode);
-    const text = `Join Leaf | তারু — Watch videos, complete easy tasks, and earn Taka daily!`;
+    const text = `Join Leaf | তরু — Watch videos, complete easy tasks, and earn Taka daily!`;
     shareTelegramUrl(url, text);
   }, [data]);
 
@@ -210,7 +212,7 @@ export default function App() {
           <LeafLogo size={54} animated />
         </div>
         <div className="mt-4 text-2xl font-bold tracking-tight text-[#0F2418]">
-          Leaf | তারু
+          Leaf | তরু
         </div>
         <p className="mt-1 text-xs text-[#526B5C]">Loading your wallet...</p>
       </div>
@@ -250,7 +252,7 @@ export default function App() {
           >
             <LeafLogo size={28} animated />
             <span className="text-base font-extrabold tracking-tight text-[#0C2316] sm:text-lg">
-              Leaf | তারু
+              Leaf | তরু
             </span>
           </button>
 
@@ -298,6 +300,7 @@ export default function App() {
             tasks={data.tasks}
             botUsername={data.botUsername}
             miniAppShortName={data.miniAppShortName}
+            settings={data.settings}
             onNavigate={setActiveTab}
             onStartTask={handleStartTask}
             onShareReferral={handleShareReferral}
@@ -333,6 +336,7 @@ export default function App() {
             botUsername={data.botUsername}
             miniAppShortName={data.miniAppShortName}
             isAdmin={data.isAdmin}
+            settings={data.settings}
             onShareReferral={handleShareReferral}
           />
         )}
@@ -392,6 +396,12 @@ export default function App() {
           })}
         </nav>
       </div>
+
+      {/* Floating Support Widget */}
+      {!isTreeView && <SupportWidget settings={data.settings} />}
+
+      {/* Global Notice Popup (once every 2 hours on Dashboard) */}
+      {activeTab === 'home' && <GlobalNoticeModal notice={data.settings?.globalNotice} />}
 
       {/* Adsgram Modal */}
       <AdsgramModal

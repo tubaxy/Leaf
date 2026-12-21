@@ -1,13 +1,27 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, Copy, Gift, Share2, ShieldCheck, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  ExternalLink,
+  Gift,
+  Headphones,
+  Megaphone,
+  MessageCircle,
+  Share2,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import {
   buildReferralLink,
   REFERRAL_BONUS_BDT,
+  type AppSettings,
   type ReferralEntry,
   type UserProfile,
 } from '../../shared/types.ts';
 import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { openExternalLink } from '../lib/telegram.ts';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -15,6 +29,7 @@ interface ProfileViewProps {
   botUsername: string;
   miniAppShortName: string;
   isAdmin?: boolean;
+  settings?: AppSettings;
   onShareReferral: () => void;
 }
 
@@ -46,9 +61,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   botUsername,
   miniAppShortName,
   isAdmin = false,
+  settings,
   onShareReferral,
 }) => {
   const [copied, setCopied] = useState(false);
+
+  const safeLink = (raw?: string) => {
+    const clean = (raw || '').trim();
+    return clean.startsWith('https://') || clean.startsWith('http://') ? clean : '';
+  };
+  const supportUrl = safeLink(settings?.supportUrl);
+  const channelUrl = safeLink(settings?.channelUrl);
+  const paymentGroupUrl = safeLink(settings?.paymentGroupUrl);
+  const hasCommunityLinks = Boolean(supportUrl || channelUrl || paymentGroupUrl);
 
   const inviteLink = buildReferralLink(botUsername, miniAppShortName, user.referralCode);
   const showOwnUsername = hasRealUsername(user.username);
@@ -133,7 +158,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="min-w-0">
               <div className="text-sm font-extrabold text-[#0C2316]">Admin Panel</div>
               <div className="truncate text-xs text-[#506C5B]">
-                Manage users, balances, bans & pending withdrawals
+                Manage users, balances, bans, withdrawals & settings
               </div>
             </div>
           </div>
@@ -142,6 +167,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <ArrowRight className="h-3.5 w-3.5" />
           </span>
         </a>
+      )}
+
+      {/* Support & Community Links (managed via /admin -> Settings) */}
+      {hasCommunityLinks && (
+        <section className="leaf-card-soft grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-3 sm:p-4">
+          {supportUrl && (
+            <button
+              type="button"
+              onClick={() => openExternalLink(supportUrl)}
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-xs font-bold text-[#0C2316] transition-colors hover:bg-[#ECF8EE]"
+            >
+              <span className="flex items-center gap-2">
+                <Headphones className="h-4 w-4 text-[#15803D]" />
+                Support
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#506C5B]" />
+            </button>
+          )}
+          {channelUrl && (
+            <button
+              type="button"
+              onClick={() => openExternalLink(channelUrl)}
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-xs font-bold text-[#0C2316] transition-colors hover:bg-[#ECF8EE]"
+            >
+              <span className="flex items-center gap-2">
+                <Megaphone className="h-4 w-4 text-[#0284C7]" />
+                TG Channel
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#506C5B]" />
+            </button>
+          )}
+          {paymentGroupUrl && (
+            <button
+              type="button"
+              onClick={() => openExternalLink(paymentGroupUrl)}
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-xs font-bold text-[#0C2316] transition-colors hover:bg-[#ECF8EE]"
+            >
+              <span className="flex items-center gap-2">
+                <MessageCircle className="h-4 w-4 text-[#0F766E]" />
+                Payment Group
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#506C5B]" />
+            </button>
+          )}
+        </section>
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">

@@ -1,5 +1,5 @@
 -- =====================================================================
--- Leaf | তারু — Complete Supabase PostgreSQL Schema
+-- Leaf | তরু — Complete Supabase PostgreSQL Schema
 -- Run this SQL inside your Supabase Dashboard -> SQL Editor
 -- =====================================================================
 
@@ -242,6 +242,10 @@ begin
     return jsonb_build_object('ok', false, 'error', 'User not found.');
   end if;
 
+  if v_user.referral_count < 4 then
+    return jsonb_build_object('ok', false, 'error', 'Minimum 4 referrals required to withdraw.');
+  end if;
+
   if v_user.balance_bdt < p_amount_bdt then
     return jsonb_build_object('ok', false, 'error', 'Insufficient balance.');
   end if;
@@ -270,7 +274,7 @@ where id in ('adsgram-reward-2', 'join-official-channel', 'join-community-group'
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
   ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 100, 15, null, '66932', 1),
-  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তারু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 2),
+  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তরু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 2),
   ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 3)
 on conflict (id) do update set
   title = excluded.title,
@@ -291,6 +295,25 @@ alter table public.tasks enable row level security;
 alter table public.task_completions enable row level security;
 alter table public.referrals enable row level security;
 alter table public.withdrawals enable row level security;
+
+-- 6. App Settings (singleton row id = 1 for links & global notice)
+create table if not exists public.app_settings (
+  id integer primary key default 1 check (id = 1),
+  support_url text not null default '',
+  channel_url text not null default '',
+  payment_group_url text not null default '',
+  channel_chat_id text not null default '',
+  payment_group_chat_id text not null default '',
+  global_notice text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+alter table public.app_settings add column if not exists channel_chat_id text not null default '';
+alter table public.app_settings add column if not exists payment_group_chat_id text not null default '';
+
+insert into public.app_settings (id) values (1) on conflict (id) do nothing;
+
+alter table public.app_settings enable row level security;
 
 drop policy if exists "Allow public read active tasks" on public.tasks;
 create policy "Allow public read active tasks"

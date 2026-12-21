@@ -14,6 +14,7 @@ import {
   getAdminOverview,
   isSupabaseConfigured,
   performTreeAction,
+  saveAppSettings,
 } from './server/db.ts';
 import type { WithdrawMethodId } from './shared/types.ts';
 
@@ -492,14 +493,14 @@ async function startServer() {
             body: JSON.stringify({
               chat_id: message.chat.id,
               text:
-                `স্বাগতম Leaf | তারু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
+                `স্বাগতম Leaf | তরু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
                 refLine +
                 `ভিডিও অ্যাড ও টাস্ক করে টাকা আয় করুন, প্রতি রেফারে পান ৳10, আর বিকাশ / নগদ / রকেট / উপায় / Binance / Telegram Stars-এ উত্তোলন করুন।`,
               reply_markup: {
                 inline_keyboard: [
                   [
                     {
-                      text: 'Open Leaf | তারু Mini App',
+                      text: 'Open Leaf | তরু Mini App',
                       web_app: { url: miniAppUrl },
                     },
                   ],
@@ -687,6 +688,36 @@ async function startServer() {
     }
   });
 
+  app.post('/api/admin/settings', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    try {
+      const result = await saveAppSettings({
+        supportUrl: req.body?.supportUrl,
+        channelUrl: req.body?.channelUrl,
+        paymentGroupUrl: req.body?.paymentGroupUrl,
+        channelChatId: req.body?.channelChatId,
+        paymentGroupChatId: req.body?.paymentGroupChatId,
+        globalNotice: req.body?.globalNotice,
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Admin settings error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to save settings.' });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -703,7 +734,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `Leaf | তারু server listening on http://0.0.0.0:${PORT} (storage: ${
+      `Leaf | তরু server listening on http://0.0.0.0:${PORT} (storage: ${
         isSupabaseConfigured() ? 'supabase' : 'local-file'
       })`,
     );

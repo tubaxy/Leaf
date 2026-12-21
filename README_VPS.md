@@ -1,6 +1,6 @@
-# Leaf | তারু — VPS + Supabase + Telegram Mini App Setup
+# Leaf | তরু — VPS + Supabase + Telegram Mini App Setup
 
-এই গাইডটি অনুসরণ করে আপনি আপনার Ubuntu VPS-এ **Leaf | তারু** টেলিগ্রাম বট ও Mini App সম্পূর্ণ লাইভ করতে পারবেন।
+এই গাইডটি অনুসরণ করে আপনি আপনার Ubuntu VPS-এ **Leaf | তরু** টেলিগ্রাম বট ও Mini App সম্পূর্ণ লাইভ করতে পারবেন।
 
 ## 1. Supabase Database Setup
 1. [supabase.com](https://supabase.com) এ নতুন প্রজেক্ট তৈরি করুন।

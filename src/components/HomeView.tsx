@@ -3,6 +3,9 @@ import {
   Check,
   Copy,
   Gift,
+  Headphones,
+  Megaphone,
+  MessageCircle,
   Play,
   Share2,
   TrendingUp,
@@ -11,21 +14,29 @@ import {
 import {
   buildReferralLink,
   REFERRAL_BONUS_BDT,
+  type AppSettings,
   type TabKey,
   type TaskItem,
   type UserProfile,
 } from '../../shared/types.ts';
 import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { openExternalLink } from '../lib/telegram.ts';
 
 interface HomeViewProps {
   user: UserProfile;
   tasks: TaskItem[];
   botUsername: string;
   miniAppShortName: string;
+  settings?: AppSettings;
   onNavigate: (tab: TabKey) => void;
   onStartTask: (task: TaskItem) => void;
   onShareReferral: () => void;
+}
+
+function safeHttpUrl(raw?: string): string {
+  const clean = (raw || '').trim();
+  return clean.startsWith('https://') || clean.startsWith('http://') ? clean : '';
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -33,11 +44,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   tasks,
   botUsername,
   miniAppShortName,
+  settings,
   onNavigate,
   onStartTask,
   onShareReferral,
 }) => {
   const [copied, setCopied] = useState(false);
+  const channelUrl = safeHttpUrl(settings?.channelUrl);
+  const paymentGroupUrl = safeHttpUrl(settings?.paymentGroupUrl);
+  const supportUrl = safeHttpUrl(settings?.supportUrl);
+  const hasCommunityLinks = Boolean(channelUrl || paymentGroupUrl || supportUrl);
 
   const primaryAdTask = tasks.find(
     (t) => t.category === 'adsgram' && t.completedToday < t.dailyLimit,
@@ -197,6 +213,56 @@ export const HomeView: React.FC<HomeViewProps> = ({
           Invite Friends
         </button>
       </section>
+
+      {/* 4. Dashboard Community & Support CTAs */}
+      {hasCommunityLinks && (
+        <section className="leaf-card-soft p-3.5 sm:p-4">
+          <div className="grid grid-cols-3 gap-2.5">
+            {channelUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalLink(channelUrl)}
+                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-2 py-2.5 text-center transition-all hover:bg-[#ECF8EE] active:scale-[0.97]"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E6F3FB] text-[#0284C7]">
+                  <Megaphone className="h-4 w-4" strokeWidth={2.1} />
+                </span>
+                <span className="text-[11px] font-bold leading-tight text-[#0C2316]">
+                  Channel
+                </span>
+              </button>
+            )}
+            {paymentGroupUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalLink(paymentGroupUrl)}
+                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-2 py-2.5 text-center transition-all hover:bg-[#ECF8EE] active:scale-[0.97]"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E6F6F2] text-[#0F766E]">
+                  <MessageCircle className="h-4 w-4" strokeWidth={2.1} />
+                </span>
+                <span className="text-[11px] font-bold leading-tight text-[#0C2316]">
+                  Payment Group
+                </span>
+              </button>
+            )}
+            {supportUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalLink(supportUrl)}
+                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-2 py-2.5 text-center transition-all hover:bg-[#ECF8EE] active:scale-[0.97]"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E6F6EA] text-[#15803D]">
+                  <Headphones className="h-4 w-4" strokeWidth={2.1} />
+                </span>
+                <span className="text-[11px] font-bold leading-tight text-[#0C2316]">
+                  Support
+                </span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 };
