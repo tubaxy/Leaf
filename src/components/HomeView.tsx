@@ -214,21 +214,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </button>
       </section>
 
-      {/* 4. Dashboard Community & Support CTAs */}
+      {/* 4. Dashboard Community & Support CTAs (Bengali) */}
       {hasCommunityLinks && (
-        <section className="leaf-card-soft p-3.5 sm:p-4">
+        <section className="leaf-card-soft p-4">
+          <div className="mb-3 flex items-center justify-between px-0.5">
+            <h3 className="text-xs font-extrabold tracking-tight text-[#0C2316]">
+              কমিউনিটি ও সাপোর্ট
+            </h3>
+            <span className="text-[10px] font-semibold text-[#15803D]">যুক্ত থাকুন</span>
+          </div>
           <div className="grid grid-cols-3 gap-2.5">
             {channelUrl && (
               <button
                 type="button"
                 onClick={() => openExternalLink(channelUrl)}
-                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-2 py-2.5 text-center transition-all hover:bg-[#ECF8EE] active:scale-[0.97]"
+                className="group flex min-h-[78px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#CBE6D0] bg-gradient-to-b from-white to-[#F3FAFF] px-2 py-3 text-center transition-all hover:border-[#7DD3FC] hover:shadow-sm active:scale-[0.97]"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E6F3FB] text-[#0284C7]">
-                  <Megaphone className="h-4 w-4" strokeWidth={2.1} />
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#0284C7] to-[#0369A1] text-white shadow-[0_6px_14px_-6px_rgba(2,132,199,0.55)] transition-transform group-hover:scale-105">
+                  <Megaphone className="h-4 w-4" strokeWidth={2.2} />
                 </span>
-                <span className="text-[11px] font-bold leading-tight text-[#0C2316]">
-                  Channel
+                <span className="text-[11px] font-extrabold leading-tight text-[#0C2316]">
+                  চ্যানেল
+                </span>
+                <span className="text-[9.5px] font-medium leading-none text-[#506C5B]">
+                  আপডেট দেখুন
                 </span>
               </button>
             )}
@@ -236,13 +245,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => openExternalLink(paymentGroupUrl)}
-                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-2 py-2.5 text-center transition-all hover:bg-[#ECF8EE] active:scale-[0.97]"
+                className="group flex min-h-[78px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#CBE6D0] bg-gradient-to-b from-white to-[#EFFBF8] px-2 py-3 text-center transition-all hover:border-[#5EEAD4] hover:shadow-sm active:scale-[0.97]"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E6F6F2] text-[#0F766E]">
-                  <MessageCircle className="h-4 w-4" strokeWidth={2.1} />
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#0D9488] to-[#0F766E] text-white shadow-[0_6px_14px_-6px_rgba(13,148,136,0.55)] transition-transform group-hover:scale-105">
+                  <MessageCircle className="h-4 w-4" strokeWidth={2.2} />
                 </span>
-                <span className="text-[11px] font-bold leading-tight text-[#0C2316]">
-                  Payment Group
+                <span className="text-[11px] font-extrabold leading-tight text-[#0C2316]">
+                  পেমেন্ট গ্রুপ
+                </span>
+                <span className="text-[9.5px] font-medium leading-none text-[#506C5B]">
+                  পেমেন্ট প্রুফ
                 </span>
               </button>
             )}
@@ -250,13 +262,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => openExternalLink(supportUrl)}
-                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-2 py-2.5 text-center transition-all hover:bg-[#ECF8EE] active:scale-[0.97]"
+                className="group flex min-h-[78px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#CBE6D0] bg-gradient-to-b from-white to-[#F1FAF3] px-2 py-3 text-center transition-all hover:border-[#86EFAC] hover:shadow-sm active:scale-[0.97]"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E6F6EA] text-[#15803D]">
-                  <Headphones className="h-4 w-4" strokeWidth={2.1} />
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#16A34A] to-[#15803D] text-white shadow-[0_6px_14px_-6px_rgba(21,128,61,0.55)] transition-transform group-hover:scale-105">
+                  <Headphones className="h-4 w-4" strokeWidth={2.2} />
                 </span>
-                <span className="text-[11px] font-bold leading-tight text-[#0C2316]">
-                  Support
+                <span className="text-[11px] font-extrabold leading-tight text-[#0C2316]">
+                  সাপোর্ট
+                </span>
+                <span className="text-[9.5px] font-medium leading-none text-[#506C5B]">
+                  সাহায্য নিন
                 </span>
               </button>
             )}

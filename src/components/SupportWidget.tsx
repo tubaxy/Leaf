@@ -22,24 +22,24 @@ export const SupportWidget: React.FC<SupportWidgetProps> = ({ settings }) => {
   const links = [
     supportUrl && {
       key: 'support',
-      label: 'Live Support',
-      sub: 'Need help? Chat with us',
+      label: 'লাইভ সাপোর্ট',
+      sub: 'সরাসরি সাহায্য নিন',
       url: supportUrl,
       icon: Headphones,
       iconClass: 'bg-[#E6F6EA] text-[#15803D]',
     },
     channelUrl && {
       key: 'channel',
-      label: 'TG Channel',
-      sub: 'Latest updates & tasks',
+      label: 'টেলিগ্রাম চ্যানেল',
+      sub: 'সর্বশেষ আপডেট দেখুন',
       url: channelUrl,
       icon: Megaphone,
       iconClass: 'bg-[#E6F3FB] text-[#0284C7]',
     },
     paymentGroupUrl && {
       key: 'payment',
-      label: 'Payment Group',
-      sub: 'Live payout proofs',
+      label: 'পেমেন্ট গ্রুপ',
+      sub: 'লাইভ পেমেন্ট প্রুফ',
       url: paymentGroupUrl,
       icon: MessageCircle,
       iconClass: 'bg-[#E6F6F2] text-[#0F766E]',
@@ -71,7 +71,7 @@ export const SupportWidget: React.FC<SupportWidgetProps> = ({ settings }) => {
       {open && (
         <div className="leaf-card w-[248px] overflow-hidden p-3 shadow-[0_18px_38px_-14px_rgba(12,35,22,0.28)]">
           <div className="mb-2 flex items-center justify-between px-1">
-            <span className="text-xs font-extrabold text-[#0C2316]">Support & Community</span>
+            <span className="text-xs font-extrabold text-[#0C2316]">সাপোর্ট ও কমিউনিটি</span>
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -110,21 +110,27 @@ export const SupportWidget: React.FC<SupportWidgetProps> = ({ settings }) => {
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={handleToggle}
-        aria-label={open ? 'Close support' : 'Open support'}
-        className="leaf-btn-primary flex h-12 items-center gap-2 rounded-full px-4 text-xs font-extrabold shadow-[0_12px_26px_-8px_rgba(5,150,105,0.72)] ring-2 ring-white"
-      >
-        {open ? (
-          <X className="h-5 w-5" />
-        ) : (
-          <>
-            <Headphones className="h-4.5 w-4.5" strokeWidth={2.2} />
-            <span>Support</span>
-          </>
+      {/* Icon-only animated floating Support button */}
+      <div className={`relative ${open ? '' : 'animate-support-float'}`}>
+        {!open && (
+          <span
+            aria-hidden="true"
+            className="animate-support-ring pointer-events-none absolute inset-0 rounded-full bg-[#10B981]"
+          />
         )}
-      </button>
+        <button
+          type="button"
+          onClick={handleToggle}
+          aria-label={open ? 'Close support menu' : 'Open support menu'}
+          className="leaf-btn-primary relative flex h-13 w-13 items-center justify-center rounded-full shadow-[0_12px_26px_-6px_rgba(5,150,105,0.78)] ring-2 ring-white transition-transform duration-200 active:scale-90"
+        >
+          {open ? (
+            <X className="h-5 w-5 transition-transform duration-200" strokeWidth={2.3} />
+          ) : (
+            <Headphones className="h-5.5 w-5.5 transition-transform duration-200" strokeWidth={2.2} />
+          )}
+        </button>
+      </div>
     </div>
   );
 };

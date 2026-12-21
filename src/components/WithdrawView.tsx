@@ -17,6 +17,7 @@ interface WithdrawViewProps {
   user: UserProfile;
   withdrawals: WithdrawalEntry[];
   busy: boolean;
+  isAdmin?: boolean;
   onWithdraw: (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => Promise<void>;
 }
 
@@ -26,6 +27,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
   user,
   withdrawals,
   busy,
+  isAdmin = false,
   onWithdraw,
 }) => {
   const [selectedId, setSelectedId] = useState<WithdrawMethodId>('bkash');
@@ -45,7 +47,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
       setLocalError(`Minimum withdrawal for ${method.name} is ৳${method.minBdt}.`);
       return;
     }
-    if (user.referralCount < MIN_WITHDRAW_REFERRALS) {
+    if (!isAdmin && user.referralCount < MIN_WITHDRAW_REFERRALS) {
       setLocalError(
         `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw (আপনার রেফার: ${user.referralCount}/${MIN_WITHDRAW_REFERRALS}).`,
       );
@@ -187,16 +189,18 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
         <div className="relative z-10 space-y-1.5 rounded-xl border border-[#CBE4D0] bg-gradient-to-r from-[#F4FBF5] to-[#E6F6EA] px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-[#0C2316]">
-              Min Withdraw ৳{MIN_WITHDRAW_BDT} · Need {MIN_WITHDRAW_REFERRALS} Referrals
+              {isAdmin
+                ? `Min Withdraw ৳${MIN_WITHDRAW_BDT} · Admin (No Ref Required)`
+                : `Min Withdraw ৳${MIN_WITHDRAW_BDT} · Need ${MIN_WITHDRAW_REFERRALS} Referrals`}
             </span>
             <span
               className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
-                user.referralCount >= MIN_WITHDRAW_REFERRALS
+                isAdmin || user.referralCount >= MIN_WITHDRAW_REFERRALS
                   ? 'bg-[#DCFCE7] text-[#15803D]'
                   : 'bg-[#FEF3C7] text-[#B45309]'
               }`}
             >
-              Ref: {user.referralCount}/{MIN_WITHDRAW_REFERRALS}
+              {isAdmin ? 'Admin ✓' : `Ref: ${user.referralCount}/${MIN_WITHDRAW_REFERRALS}`}
             </span>
           </div>
           {method.id === 'binance' && (

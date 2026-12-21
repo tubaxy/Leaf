@@ -325,6 +325,7 @@ export default function App() {
             user={data.user}
             withdrawals={data.withdrawals}
             busy={withdrawBusy}
+            isAdmin={data.isAdmin}
             onWithdraw={handleWithdraw}
           />
         )}

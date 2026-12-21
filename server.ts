@@ -376,6 +376,13 @@ async function startServer() {
   app.post('/api/withdrawals', async (req: Request, res: Response) => {
     try {
       const identity = resolveRequestIdentity(req);
+      const initData = String(req.headers['x-telegram-init-data'] || '');
+      const extracted = verifyAndExtractTelegramInitData(initData);
+      const isAdmin = Boolean(
+        extracted.cryptographicallyVerified &&
+          extracted.user &&
+          getAdminTelegramIds().has(extracted.user.id),
+      );
       const method = String(req.body?.method || '') as WithdrawMethodId;
       const amountBdt = Number(req.body?.amountBdt);
       const accountNumber = String(req.body?.accountNumber || '');
@@ -385,6 +392,7 @@ async function startServer() {
         method,
         amountBdt,
         accountNumber,
+        isAdmin,
       );
       if (!result.ok) {
         res.status(400).json({ error: result.error });

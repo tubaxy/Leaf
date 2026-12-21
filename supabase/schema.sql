@@ -223,7 +223,8 @@ create or replace function public.request_withdrawal(
   p_method text,
   p_amount_bdt numeric,
   p_account_number text,
-  p_receive_label text
+  p_receive_label text,
+  p_bypass_referral boolean default false
 )
 returns jsonb
 language plpgsql
@@ -242,7 +243,7 @@ begin
     return jsonb_build_object('ok', false, 'error', 'User not found.');
   end if;
 
-  if v_user.referral_count < 4 then
+  if not p_bypass_referral and v_user.referral_count < 4 then
     return jsonb_build_object('ok', false, 'error', 'Minimum 4 referrals required to withdraw.');
   end if;
 

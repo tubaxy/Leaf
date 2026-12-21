@@ -1022,6 +1022,7 @@ export async function createWithdrawalForUser(
   method: WithdrawMethodId,
   amountBdt: number,
   accountNumber: string,
+  isAdmin = false,
 ): Promise<{ ok: boolean; error?: string; payload?: AppBootstrapPayload }> {
   const methodCfg = WITHDRAW_METHODS.find((m) => m.id === method);
   if (!methodCfg) return { ok: false, error: 'Invalid payment method.' };
@@ -1047,12 +1048,12 @@ export async function createWithdrawalForUser(
     const supabase = getSupabase();
     const { data: userRow } = await supabase
       .from('users')
-      .select('id, is_banned, referral_count, first_name, last_name')
+      .select('id, is_banned, referral_count, balance_bdt, total_withdrawn_bdt, first_name, last_name')
       .eq('telegram_id', telegramId)
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
     if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
-    if (Number(userRow.referral_count ?? 0) < MIN_WITHDRAW_REFERRALS) {
+    if (!isAdmin && Number(userRow.referral_count ?? 0) < MIN_WITHDRAW_REFERRALS) {
       return {
         ok: false,
         error: `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw.`,
@@ -1066,9 +1067,54 @@ export async function createWithdrawalForUser(
       p_account_number: cleanAccount,
       p_receive_label: receiveLabel,
     });
-    if (error || !result?.ok) {
+
+    const referralBlockedInRpc =
+      isAdmin &&
+      result &&
+      !result.ok &&
+      typeof result.error === 'string' &&
+      /referral/i.test(result.error);
+
+    if (referralBlockedInRpc) {
+      const currentBal = Number(userRow.balance_bdt ?? 0);
+      if (currentBal < normalizedAmount) {
+        return { ok: false, error: 'Insufficient balance.' };
+      }
+      const nextBal = Number((currentBal - normalizedAmount).toFixed(2));
+      const nextWithdrawn = Number(
+        (Number(userRow.total_withdrawn_bdt ?? 0) + normalizedAmount).toFixed(2),
+      );
+      const { data: debited, error: debitErr } = await supabase
+        .from('users')
+        .update({
+          balance_bdt: nextBal,
+          total_withdrawn_bdt: nextWithdrawn,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', userRow.id)
+        .gte('balance_bdt', normalizedAmount)
+        .select('id')
+        .maybeSingle();
+
+      if (debitErr || !debited) {
+        return { ok: false, error: 'Insufficient balance.' };
+      }
+
+      const { error: insertErr } = await supabase.from('withdrawals').insert({
+        user_id: userRow.id,
+        method,
+        amount_bdt: normalizedAmount,
+        account_number: cleanAccount,
+        receive_label: receiveLabel,
+        status: 'pending',
+      });
+      if (insertErr) {
+        return { ok: false, error: 'Could not process withdrawal.' };
+      }
+    } else if (error || !result?.ok) {
       return { ok: false, error: result?.error || 'Could not process withdrawal.' };
     }
+
     void postWithdrawalToPaymentGroup({
       userName: `${String(userRow.first_name || 'Member')} ${String(userRow.last_name || '')}`.trim(),
       telegramId,
@@ -1086,7 +1132,7 @@ export async function createWithdrawalForUser(
   const user = db.users.find((u) => u.telegramId === telegramId);
   if (!user) return { ok: false, error: 'User not found.' };
   if (user.isBanned) return { ok: false, error: 'Your account has been suspended.' };
-  if (user.referralCount < MIN_WITHDRAW_REFERRALS) {
+  if (!isAdmin && user.referralCount < MIN_WITHDRAW_REFERRALS) {
     return {
       ok: false,
       error: `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw.`,
