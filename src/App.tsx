@@ -1,0 +1,381 @@
+import { useEffect, useState, useCallback } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Home,
+  ListChecks,
+  Sprout,
+  User,
+  Wallet,
+} from 'lucide-react';
+import type {
+  AppBootstrapPayload,
+  TabKey,
+  TaskItem,
+  WithdrawMethodId,
+} from '../shared/types.ts';
+import {
+  completeTask,
+  fetchBootstrap,
+  submitWithdrawal,
+} from './lib/api.ts';
+import {
+  initTelegramWebApp,
+  openExternalLink,
+  shareTelegramUrl,
+  triggerHaptic,
+  tryShowAdsgramSdk,
+} from './lib/telegram.ts';
+import { LeafLogo } from './components/LeafLogo.tsx';
+import { AmbientLeafBackdrop } from './components/LeafCardEffects.tsx';
+import { HomeView } from './components/HomeView.tsx';
+import { TasksView } from './components/TasksView.tsx';
+import { TreeGameView } from './components/TreeGameView.tsx';
+import { WithdrawView } from './components/WithdrawView.tsx';
+import { ProfileView } from './components/ProfileView.tsx';
+import { AdsgramModal } from './components/AdsgramModal.tsx';
+
+const NAV_ITEMS: { id: TabKey; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'tasks', label: 'Tasks', icon: ListChecks },
+  { id: 'tree', label: 'Tree', icon: Sprout },
+  { id: 'withdraw', label: 'Withdraw', icon: Wallet },
+  { id: 'profile', label: 'Profile', icon: User },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [data, setData] = useState<AppBootstrapPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
+  const [adModalTask, setAdModalTask] = useState<TaskItem | null>(null);
+  const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+
+  const showToast = useCallback((kind: 'success' | 'error', text: string) => {
+    setToast({ kind, text });
+    window.setTimeout(() => {
+      setToast((curr) => (curr?.text === text ? null : curr));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    initTelegramWebApp();
+    const params = new URLSearchParams(window.location.search);
+    const refParam = params.get('ref') || undefined;
+
+    fetchBootstrap(refParam)
+      .then((payload) => {
+        setData(payload);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Unable to load Leaf | তারু.');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, []);
+
+  const finishTaskCompletion = useCallback(
+    async (task: TaskItem, source: 'miniapp' | 'adsgram') => {
+      setBusyTaskId(task.id);
+      try {
+        const res = await completeTask(task.id, source);
+        if (!res.ok) {
+          triggerHaptic('error');
+          showToast('error', res.error || 'Could not claim reward.');
+          return;
+        }
+        if (res.payload) setData(res.payload);
+        triggerHaptic('success');
+        showToast('success', `+৳${(res.rewardBdt ?? task.rewardBdt).toFixed(2)} added to your balance!`);
+      } catch {
+        triggerHaptic('error');
+        showToast('error', 'Network error while claiming reward.');
+      } finally {
+        setBusyTaskId(null);
+      }
+    },
+    [showToast],
+  );
+
+  const handleStartTask = useCallback(
+    async (task: TaskItem) => {
+      if (task.completedToday >= task.dailyLimit) return;
+      triggerHaptic('light');
+
+      if (task.category === 'adsgram') {
+        const blockId = task.adsgramBlockId || data?.adsgramBlockId || '';
+        const sdkResult = await tryShowAdsgramSdk(blockId);
+        if (sdkResult.usedSdk) {
+          if (sdkResult.done) {
+            await finishTaskCompletion(task, 'adsgram');
+          } else {
+            showToast('error', sdkResult.message || 'Please finish watching the ad to earn reward.');
+          }
+          return;
+        }
+        setAdModalTask(task);
+        return;
+      }
+
+      if (task.actionUrl) {
+        openExternalLink(task.actionUrl);
+      }
+      await finishTaskCompletion(task, 'miniapp');
+    },
+    [data?.adsgramBlockId, finishTaskCompletion, showToast],
+  );
+
+  const handleAdModalClaim = useCallback(
+    async (task: TaskItem) => {
+      setAdModalTask(null);
+      await finishTaskCompletion(task, 'adsgram');
+    },
+    [finishTaskCompletion],
+  );
+
+  const handleWithdraw = useCallback(
+    async (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => {
+      setWithdrawBusy(true);
+      try {
+        const res = await submitWithdrawal(method, amountBdt, accountNumber);
+        if (!res.ok) {
+          triggerHaptic('error');
+          showToast('error', res.error || 'Withdrawal failed.');
+          return;
+        }
+        if (res.payload) setData(res.payload);
+        triggerHaptic('success');
+        showToast('success', 'Withdrawal request submitted successfully!');
+      } catch {
+        triggerHaptic('error');
+        showToast('error', 'Network error while submitting withdrawal.');
+      } finally {
+        setWithdrawBusy(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleShareReferral = useCallback(() => {
+    if (!data) return;
+    triggerHaptic('light');
+    const url = `https://t.me/${data.botUsername}?start=ref_${data.user.referralCode}`;
+    const text = `Join Leaf | তারু — Watch videos, complete easy tasks, and earn Taka daily!`;
+    shareTelegramUrl(url, text);
+  }, [data]);
+
+  const selectTab = (tab: TabKey) => {
+    triggerHaptic('light');
+    setActiveTab(tab);
+  };
+
+  if (loading) {
+    return (
+      <div className="leaf-canvas-bg flex min-h-screen flex-col items-center justify-center p-6 text-center">
+        <div className="leaf-card-soft flex h-20 w-20 items-center justify-center">
+          <LeafLogo size={54} animated />
+        </div>
+        <div className="mt-4 text-2xl font-bold tracking-tight text-[#0F2418]">
+          Leaf | তারু
+        </div>
+        <p className="mt-1 text-xs text-[#526B5C]">Loading your wallet...</p>
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="leaf-canvas-bg flex min-h-screen flex-col items-center justify-center p-6 text-center">
+        <AlertCircle className="h-10 w-10 text-[#B91C1C]" />
+        <h1 className="mt-3 text-lg font-bold text-[#0F2418]">Connection Issue</h1>
+        <p className="mt-1 max-w-xs text-xs text-[#526B5C]">{error || 'Please try again.'}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="leaf-btn-primary mt-4 min-h-[42px] rounded-xl px-6 text-sm font-semibold"
+        >
+          Reload
+        </button>
+      </div>
+    );
+  }
+
+  const isTreeView = activeTab === 'tree';
+
+  return (
+    <div className={`leaf-canvas-bg relative min-h-screen text-[#0F2418] ${isTreeView ? 'overflow-hidden' : 'pb-28 lg:pb-12'}`}>
+      {!isTreeView && <AmbientLeafBackdrop />}
+
+      {/* Clean Modern Top Bar (hidden on mobile during fullscreen Tree view) */}
+      <header className={`${isTreeView ? 'hidden lg:block' : 'block'} sticky top-0 z-30 h-[56px] border-b border-[#D2E8D6] bg-[#F4FAF5]/92 lg:h-16`}>
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => selectTab('home')}
+            className="flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <LeafLogo size={28} animated />
+            <span className="text-base font-extrabold tracking-tight text-[#0C2316] sm:text-lg">
+              Leaf | তারু
+            </span>
+          </button>
+
+          <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectTab(item.id)}
+                  className={`rounded-xl px-4 py-1.5 text-sm font-semibold transition-all whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-gradient-to-r from-[#E6F6EA] to-[#DCF2E6] text-[#15803D] shadow-xs'
+                      : 'text-[#506C5B] hover:text-[#0C2316]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => selectTab('withdraw')}
+            className="flex min-h-[34px] items-center rounded-xl border border-[#C6E2CB] bg-gradient-to-r from-[#FFFFFF] to-[#ECF9EF] px-3.5 text-xs font-extrabold text-[#15803D] shadow-xs hover:border-[#9FD0A9] transition-all tabular-nums whitespace-nowrap shrink-0"
+          >
+            ৳{data.user.balanceBdt.toFixed(2)}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className={isTreeView ? 'relative z-10' : 'relative z-10 mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:py-7'}>
+        {activeTab === 'home' && (
+          <HomeView
+            user={data.user}
+            tasks={data.tasks}
+            botUsername={data.botUsername}
+            onNavigate={setActiveTab}
+            onStartTask={handleStartTask}
+            onShareReferral={handleShareReferral}
+          />
+        )}
+
+        {activeTab === 'tasks' && (
+          <TasksView
+            tasks={data.tasks}
+            busyTaskId={busyTaskId}
+            onStartTask={handleStartTask}
+          />
+        )}
+
+        {activeTab === 'tree' && <TreeGameView user={data.user} />}
+
+        {activeTab === 'withdraw' && (
+          <WithdrawView
+            user={data.user}
+            withdrawals={data.withdrawals}
+            busy={withdrawBusy}
+            onWithdraw={handleWithdraw}
+          />
+        )}
+
+        {activeTab === 'profile' && (
+          <ProfileView
+            user={data.user}
+            referrals={data.referrals}
+            botUsername={data.botUsername}
+            onShareReferral={handleShareReferral}
+          />
+        )}
+      </main>
+
+      {/* Modern Light SaaS Floating Bottom Navigation Dock */}
+      <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-40 px-3 pb-3 pb-safe lg:hidden">
+        <nav
+          className="leaf-bottom-dock pointer-events-auto mx-auto grid h-[64px] max-w-md grid-cols-5 items-center rounded-2xl px-1.5"
+          aria-label="Bottom navigation"
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            const isCenter = item.id === 'tree';
+
+            if (isCenter) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectTab(item.id)}
+                  className="flex h-full flex-col items-center justify-center active:scale-95 transition-transform"
+                  aria-label="Tree Game"
+                >
+                  <span
+                    className={`-mt-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#16A34A] via-[#059669] to-[#0F766E] text-white ring-[3px] ring-white transition-all ${
+                      active
+                        ? 'shadow-[0_12px_26px_-6px_rgba(5,150,105,0.78)] scale-[1.03]'
+                        : 'shadow-[0_8px_20px_-6px_rgba(5,150,105,0.62)] hover:brightness-105'
+                    }`}
+                  >
+                    <Icon className="h-[22px] w-[22px]" strokeWidth={2.1} />
+                  </span>
+                </button>
+              );
+            }
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectTab(item.id)}
+                className={`relative flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                  active ? 'text-[#15803D]' : 'text-[#5A7564] hover:text-[#0C2316]'
+                }`}
+              >
+                <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.25 : 1.75} />
+                <span className={`text-[10px] leading-none ${active ? 'font-bold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+                {active && (
+                  <span className="absolute bottom-1 h-0.5 w-5 rounded-full bg-gradient-to-r from-[#16A34A] to-[#0D9488]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Adsgram Modal */}
+      <AdsgramModal
+        task={adModalTask}
+        onClose={() => setAdModalTask(null)}
+        onRewardReady={handleAdModalClaim}
+      />
+
+      {/* Toast */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed top-16 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-lg border ${
+            toast.kind === 'success'
+              ? 'bg-[#0F2418] text-white border-[#15803D]'
+              : 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
+          }`}
+        >
+          {toast.kind === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 text-[#4ADE80] shrink-0" />
+          ) : (
+            <AlertCircle className="h-4 w-4 text-[#B91C1C] shrink-0" />
+          )}
+          <span className="whitespace-nowrap">{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Leaf | তারু",
+  "description": "Telegram Mini App for earning Taka through Adsgram ads, daily tasks, referrals, local withdrawals (bKash, Nagad, Rocket, Upay, Binance, Telegram Stars), and a 3D tree simulator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

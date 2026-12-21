@@ -1,0 +1,813 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import {
+  REFERRAL_BONUS_BDT,
+  WITHDRAW_METHODS,
+  formatReceiveLabel,
+  type AppBootstrapPayload,
+  type ReferralEntry,
+  type TaskCategory,
+  type TaskItem,
+  type UserProfile,
+  type WithdrawMethodId,
+  type WithdrawalEntry,
+} from '../shared/types.ts';
+
+interface LocalDbUser extends UserProfile {}
+
+interface LocalDbTask {
+  id: string;
+  title: string;
+  titleBn: string;
+  description: string;
+  category: TaskCategory;
+  rewardBdt: number;
+  dailyLimit: number;
+  cooldownSeconds: number;
+  actionUrl: string | null;
+  adsgramBlockId: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+interface LocalDbCompletion {
+  id: string;
+  userId: string;
+  taskId: string;
+  rewardBdt: number;
+  completedDate: string;
+  source: string;
+  createdAt: string;
+}
+
+interface LocalDbReferral extends ReferralEntry {
+  referrerId: string;
+  referredUserId: string;
+}
+
+interface LocalDbWithdrawal extends WithdrawalEntry {
+  userId: string;
+}
+
+interface LocalDbSchema {
+  users: LocalDbUser[];
+  tasks: LocalDbTask[];
+  completions: LocalDbCompletion[];
+  referrals: LocalDbReferral[];
+  withdrawals: LocalDbWithdrawal[];
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_FILE = path.join(DATA_DIR, 'local-db.json');
+
+const SEED_TASKS: LocalDbTask[] = [
+  {
+    id: 'adsgram-reward-1',
+    title: 'Watch Short Video',
+    titleBn: 'ভিডিও অ্যাড দেখুন',
+    description: 'Watch a short sponsored video inside Telegram to claim instant Taka.',
+    category: 'adsgram',
+    rewardBdt: 1.5,
+    dailyLimit: 12,
+    cooldownSeconds: 15,
+    actionUrl: null,
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || 'int-1234',
+    sortOrder: 1,
+    isActive: true,
+  },
+  {
+    id: 'adsgram-reward-2',
+    title: 'Bonus Reward Ad',
+    titleBn: 'বোনাস রিওয়ার্ড অ্যাড',
+    description: 'View a quick sponsored reward ad and earn extra Taka.',
+    category: 'adsgram',
+    rewardBdt: 2.0,
+    dailyLimit: 8,
+    cooldownSeconds: 20,
+    actionUrl: null,
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || 'int-1234',
+    sortOrder: 2,
+    isActive: true,
+  },
+  {
+    id: 'daily-leaf-checkin',
+    title: 'Daily Leaf Check-in',
+    titleBn: 'দৈনিক পাতা চেক-ইন',
+    description: 'Claim your daily login bonus and keep your green streak growing.',
+    category: 'daily',
+    rewardBdt: 3.0,
+    dailyLimit: 1,
+    cooldownSeconds: 0,
+    actionUrl: null,
+    adsgramBlockId: null,
+    sortOrder: 3,
+    isActive: true,
+  },
+  {
+    id: 'join-official-channel',
+    title: 'Join Leaf | তারু Channel',
+    titleBn: 'অফিসিয়াল চ্যানেলে জয়েন করুন',
+    description: 'Follow payout updates, new reward tasks, and Tree Game launch alerts.',
+    category: 'telegram',
+    rewardBdt: 5.0,
+    dailyLimit: 1,
+    cooldownSeconds: 0,
+    actionUrl: 'https://t.me/LeafTaruOfficial',
+    adsgramBlockId: null,
+    sortOrder: 4,
+    isActive: true,
+  },
+  {
+    id: 'join-community-group',
+    title: 'Join Community Group',
+    titleBn: 'কমিউনিটি গ্রুপে যুক্ত হোন',
+    description: 'Chat with fellow earners and share referral tips inside Telegram.',
+    category: 'telegram',
+    rewardBdt: 4.0,
+    dailyLimit: 1,
+    cooldownSeconds: 0,
+    actionUrl: 'https://t.me/LeafTaruChat',
+    adsgramBlockId: null,
+    sortOrder: 5,
+    isActive: true,
+  },
+  {
+    id: 'follow-social-page',
+    title: 'Share Leaf | তারু Update',
+    titleBn: 'আপডেট পোস্ট শেয়ার করুন',
+    description: 'Read our weekly reward post to collect bonus Taka for your wallet.',
+    category: 'social',
+    rewardBdt: 3.5,
+    dailyLimit: 1,
+    cooldownSeconds: 0,
+    actionUrl: 'https://t.me/LeafTaruOfficial',
+    adsgramBlockId: null,
+    sortOrder: 6,
+    isActive: true,
+  },
+];
+
+function todayStr(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function makeReferralCode(telegramId: number): string {
+  const suffix = Math.abs(telegramId).toString(36).toUpperCase().slice(-4).padStart(4, 'L');
+  const hash = crypto.createHash('sha1').update(String(telegramId)).digest('hex').slice(0, 4).toUpperCase();
+  return `TARU${suffix}${hash}`;
+}
+
+export function isSupabaseConfigured(): boolean {
+  const url = process.env.SUPABASE_URL?.trim();
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  return Boolean(url && key && url.startsWith('http') && !url.includes('your-project-ref'));
+}
+
+let supabaseClient: SupabaseClient | null = null;
+function getSupabase(): SupabaseClient {
+  if (!supabaseClient) {
+    supabaseClient = createClient(
+      process.env.SUPABASE_URL!.trim(),
+      process.env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
+      { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+  }
+  return supabaseClient;
+}
+
+function loadLocalDb(): LocalDbSchema {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(DATA_FILE)) {
+    const initial: LocalDbSchema = {
+      users: [],
+      tasks: SEED_TASKS,
+      completions: [],
+      referrals: [],
+      withdrawals: [],
+    };
+    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf8');
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(DATA_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<LocalDbSchema>;
+    const rawTasks =
+      Array.isArray(parsed.tasks) && parsed.tasks.length > 0 ? parsed.tasks : SEED_TASKS;
+    const sanitizedTasks = rawTasks.map((t) => {
+      const seed = SEED_TASKS.find((s) => s.id === t.id);
+      if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
+        return { ...t, title: seed.title, titleBn: seed.titleBn, description: seed.description };
+      }
+      return t;
+    });
+    return {
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      tasks: sanitizedTasks,
+      completions: Array.isArray(parsed.completions) ? parsed.completions : [],
+      referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+      withdrawals: Array.isArray(parsed.withdrawals) ? parsed.withdrawals : [],
+    };
+  } catch {
+    return {
+      users: [],
+      tasks: SEED_TASKS,
+      completions: [],
+      referrals: [],
+      withdrawals: [],
+    };
+  }
+}
+
+function saveLocalDb(db: LocalDbSchema): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmp = `${DATA_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
+  fs.renameSync(tmp, DATA_FILE);
+}
+
+function mapSupabaseUser(row: Record<string, unknown>): UserProfile {
+  return {
+    id: String(row.id),
+    telegramId: Number(row.telegram_id),
+    username: String(row.username || ''),
+    firstName: String(row.first_name || 'Friend'),
+    lastName: String(row.last_name || ''),
+    referralCode: String(row.referral_code),
+    referredBy: row.referred_by ? String(row.referred_by) : null,
+    balanceBdt: Number(row.balance_bdt ?? 0),
+    totalEarnedBdt: Number(row.total_earned_bdt ?? 0),
+    totalWithdrawnBdt: Number(row.total_withdrawn_bdt ?? 0),
+    adsWatched: Number(row.ads_watched ?? 0),
+    tasksCompleted: Number(row.tasks_completed ?? 0),
+    referralCount: Number(row.referral_count ?? 0),
+    referralEarningsBdt: Number(row.referral_earnings_bdt ?? 0),
+    leafStreak: Number(row.leaf_streak ?? 1),
+    treeStage: Number(row.tree_stage ?? 2),
+    treeWater: Number(row.tree_water ?? 68),
+    treeSunlight: Number(row.tree_sunlight ?? 82),
+    treeXp: Number(row.tree_xp ?? 140),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export interface TelegramIdentityInput {
+  telegramId: number;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  referralCode?: string;
+}
+
+export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
+  const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'LeafTaruBot').replace(/^@/, '');
+  const adsgramBlockId = process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || 'int-1234';
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: existing, error: findErr } = await supabase
+      .from('users')
+      .select('*')
+      .eq('telegram_id', input.telegramId)
+      .maybeSingle();
+
+    if (findErr) throw new Error('Unable to load user profile.');
+
+    let userRow = existing;
+    if (!userRow) {
+      const code = makeReferralCode(input.telegramId);
+      const { data: inserted, error: insErr } = await supabase
+        .from('users')
+        .insert({
+          telegram_id: input.telegramId,
+          username: input.username || `user_${input.telegramId}`,
+          first_name: input.firstName || 'Leaf Earner',
+          last_name: input.lastName || '',
+          referral_code: code,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw new Error('Unable to create user profile.');
+      userRow = inserted;
+
+      if (input.referralCode) {
+        await supabase.rpc('apply_referral_bonus', {
+          p_referred_user_id: userRow.id,
+          p_referral_code: input.referralCode,
+        });
+        const { data: refreshed } = await supabase
+          .from('users')
+          .select('*')
+          .eq('id', userRow.id)
+          .single();
+        if (refreshed) userRow = refreshed;
+      }
+    }
+
+    const user = mapSupabaseUser(userRow);
+
+    const [{ data: taskRows }, { data: completionRows }, { data: refRows }, { data: wdRows }] =
+      await Promise.all([
+        supabase.from('tasks').select('*').eq('is_active', true).order('sort_order', { ascending: true }),
+        supabase
+          .from('task_completions')
+          .select('task_id')
+          .eq('user_id', user.id)
+          .eq('completed_date', todayStr()),
+        supabase
+          .from('referrals')
+          .select('id, bonus_bdt, status, created_at, referred:referred_user_id(first_name, username)')
+          .eq('referrer_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(30),
+        supabase
+          .from('withdrawals')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(30),
+      ]);
+
+    const counts = new Map<string, number>();
+    for (const c of completionRows || []) {
+      const id = String(c.task_id);
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+
+    const tasks: TaskItem[] = (taskRows || []).map((t) => ({
+      id: String(t.id),
+      title: String(t.title),
+      titleBn: String(t.title_bn || t.title),
+      description: String(t.description),
+      category: t.category as TaskCategory,
+      rewardBdt: Number(t.reward_bdt),
+      dailyLimit: Number(t.daily_limit),
+      completedToday: counts.get(String(t.id)) || 0,
+      cooldownSeconds: Number(t.cooldown_seconds || 0),
+      actionUrl: t.action_url ? String(t.action_url) : null,
+      adsgramBlockId: t.adsgram_block_id ? String(t.adsgram_block_id) : adsgramBlockId,
+    }));
+
+    const referrals: ReferralEntry[] = (refRows || []).map((r) => {
+      const joined = (r.referred || {}) as { first_name?: string; username?: string };
+      return {
+        id: String(r.id),
+        referredName: joined.first_name || 'Friend',
+        referredUsername: joined.username || 'telegram_user',
+        bonusBdt: Number(r.bonus_bdt),
+        status: r.status as 'pending' | 'credited' | 'rejected',
+        createdAt: String(r.created_at),
+      };
+    });
+
+    const withdrawals: WithdrawalEntry[] = (wdRows || []).map((w) => ({
+      id: String(w.id),
+      method: w.method as WithdrawMethodId,
+      amountBdt: Number(w.amount_bdt),
+      receiveLabel: String(w.receive_label),
+      accountNumber: String(w.account_number),
+      status: w.status as 'pending' | 'approved' | 'paid' | 'rejected',
+      createdAt: String(w.created_at),
+    }));
+
+    return {
+      user,
+      tasks,
+      referrals,
+      withdrawals,
+      botUsername,
+      adsgramBlockId,
+      referralBonusBdt: REFERRAL_BONUS_BDT,
+    };
+  }
+
+  // Local persistent JSON store for immediate preview before VPS Supabase keys are set
+  const db = loadLocalDb();
+  let user = db.users.find((u) => u.telegramId === input.telegramId);
+  if (!user) {
+    user = {
+      id: crypto.randomUUID(),
+      telegramId: input.telegramId,
+      username: input.username || 'leaf_member',
+      firstName: input.firstName || 'Tanvir',
+      lastName: input.lastName || 'Hasan',
+      referralCode: makeReferralCode(input.telegramId),
+      referredBy: null,
+      balanceBdt: 68.5,
+      totalEarnedBdt: 118.5,
+      totalWithdrawnBdt: 50.0,
+      adsWatched: 14,
+      tasksCompleted: 19,
+      referralCount: 3,
+      referralEarningsBdt: 30.0,
+      leafStreak: 5,
+      treeStage: 2,
+      treeWater: 70,
+      treeSunlight: 84,
+      treeXp: 210,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(user);
+
+    // Pre-populate realistic starter entries for the initial local account so history views feel alive
+    const seedRefs: LocalDbReferral[] = [
+      {
+        id: crypto.randomUUID(),
+        referrerId: user.id,
+        referredUserId: 'seed-ref-1',
+        referredName: 'Nadia Islam',
+        referredUsername: 'nadia_i',
+        bonusBdt: 10,
+        status: 'credited',
+        createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+      },
+      {
+        id: crypto.randomUUID(),
+        referrerId: user.id,
+        referredUserId: 'seed-ref-2',
+        referredName: 'Rafi Ahmed',
+        referredUsername: 'rafi_bd',
+        bonusBdt: 10,
+        status: 'credited',
+        createdAt: new Date(Date.now() - 86400000 * 4).toISOString(),
+      },
+      {
+        id: crypto.randomUUID(),
+        referrerId: user.id,
+        referredUserId: 'seed-ref-3',
+        referredName: 'Sadia Rahman',
+        referredUsername: 'sadia_r',
+        bonusBdt: 10,
+        status: 'credited',
+        createdAt: new Date(Date.now() - 86400000 * 6).toISOString(),
+      },
+    ];
+    db.referrals.push(...seedRefs);
+
+    db.withdrawals.push({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      method: 'bkash',
+      amountBdt: 50,
+      receiveLabel: '৳50.00',
+      accountNumber: '017****4821',
+      status: 'paid',
+      createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
+    });
+
+    if (input.referralCode) {
+      const referrer = db.users.find(
+        (u) => u.referralCode.toUpperCase() === input.referralCode!.toUpperCase() && u.id !== user!.id,
+      );
+      if (referrer) {
+        user.referredBy = referrer.id;
+        referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
+        referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
+        referrer.referralCount += 1;
+        referrer.referralEarningsBdt = Number((referrer.referralEarningsBdt + REFERRAL_BONUS_BDT).toFixed(2));
+        db.referrals.unshift({
+          id: crypto.randomUUID(),
+          referrerId: referrer.id,
+          referredUserId: user.id,
+          referredName: user.firstName,
+          referredUsername: user.username,
+          bonusBdt: REFERRAL_BONUS_BDT,
+          status: 'credited',
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    saveLocalDb(db);
+  }
+
+  const today = todayStr();
+  const counts = new Map<string, number>();
+  for (const c of db.completions) {
+    if (c.userId === user.id && c.completedDate === today) {
+      counts.set(c.taskId, (counts.get(c.taskId) || 0) + 1);
+    }
+  }
+
+  const tasks: TaskItem[] = db.tasks
+    .filter((t) => t.isActive)
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      titleBn: t.titleBn,
+      description: t.description,
+      category: t.category,
+      rewardBdt: t.rewardBdt,
+      dailyLimit: t.dailyLimit,
+      completedToday: counts.get(t.id) || 0,
+      cooldownSeconds: t.cooldownSeconds,
+      actionUrl: t.actionUrl,
+      adsgramBlockId: t.adsgramBlockId || adsgramBlockId,
+    }));
+
+  const referrals: ReferralEntry[] = db.referrals
+    .filter((r) => r.referrerId === user!.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 30)
+    .map(({ id, referredName, referredUsername, bonusBdt, status, createdAt }) => ({
+      id,
+      referredName,
+      referredUsername,
+      bonusBdt,
+      status,
+      createdAt,
+    }));
+
+  const withdrawals: WithdrawalEntry[] = db.withdrawals
+    .filter((w) => w.userId === user!.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 30)
+    .map(({ id, method, amountBdt, receiveLabel, accountNumber, status, createdAt }) => ({
+      id,
+      method,
+      amountBdt,
+      receiveLabel,
+      accountNumber,
+      status,
+      createdAt,
+    }));
+
+  return {
+    user,
+    tasks,
+    referrals,
+    withdrawals,
+    botUsername,
+    adsgramBlockId,
+    referralBonusBdt: REFERRAL_BONUS_BDT,
+  };
+}
+
+export async function completeTaskForUser(
+  telegramId: number,
+  taskId: string,
+  source = 'miniapp',
+): Promise<{ ok: boolean; error?: string; rewardBdt?: number; payload?: AppBootstrapPayload }> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('id')
+      .eq('telegram_id', telegramId)
+      .maybeSingle();
+    if (!userRow) return { ok: false, error: 'User not found.' };
+
+    const { data: result, error } = await supabase.rpc('complete_task_and_credit', {
+      p_user_id: userRow.id,
+      p_task_id: taskId,
+      p_source: source,
+    });
+    if (error || !result?.ok) {
+      return { ok: false, error: result?.error || 'Could not complete task.' };
+    }
+    const payload = await ensureUserAndBootstrap({ telegramId });
+    return { ok: true, rewardBdt: Number(result.reward_bdt), payload };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.telegramId === telegramId);
+  if (!user) return { ok: false, error: 'User not found.' };
+
+  const task = db.tasks.find((t) => t.id === taskId && t.isActive);
+  if (!task) return { ok: false, error: 'Task not found.' };
+
+  const today = todayStr();
+  const doneToday = db.completions.filter(
+    (c) => c.userId === user.id && c.taskId === taskId && c.completedDate === today,
+  ).length;
+  if (doneToday >= task.dailyLimit) {
+    return { ok: false, error: 'Daily limit reached for this task.' };
+  }
+
+  db.completions.push({
+    id: crypto.randomUUID(),
+    userId: user.id,
+    taskId: task.id,
+    rewardBdt: task.rewardBdt,
+    completedDate: today,
+    source,
+    createdAt: new Date().toISOString(),
+  });
+
+  user.balanceBdt = Number((user.balanceBdt + task.rewardBdt).toFixed(2));
+  user.totalEarnedBdt = Number((user.totalEarnedBdt + task.rewardBdt).toFixed(2));
+  user.tasksCompleted += 1;
+  if (task.category === 'adsgram') user.adsWatched += 1;
+  if (task.category === 'daily') user.leafStreak += 1;
+  user.treeXp += task.category === 'adsgram' ? 25 : 40;
+  user.treeStage = Math.min(5, Math.max(1, 1 + Math.floor(user.treeXp / 180)));
+  user.treeSunlight = Math.min(100, user.treeSunlight + 6);
+
+  saveLocalDb(db);
+  const payload = await ensureUserAndBootstrap({ telegramId });
+  return { ok: true, rewardBdt: task.rewardBdt, payload };
+}
+
+export async function createWithdrawalForUser(
+  telegramId: number,
+  method: WithdrawMethodId,
+  amountBdt: number,
+  accountNumber: string,
+): Promise<{ ok: boolean; error?: string; payload?: AppBootstrapPayload }> {
+  const methodCfg = WITHDRAW_METHODS.find((m) => m.id === method);
+  if (!methodCfg) return { ok: false, error: 'Invalid payment method.' };
+
+  const cleanAccount = accountNumber.trim().slice(0, 80);
+  if (cleanAccount.length < 4) {
+    return { ok: false, error: 'Please enter a valid account number or username.' };
+  }
+
+  const normalizedAmount = Number(amountBdt.toFixed(2));
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount < methodCfg.minBdt) {
+    return { ok: false, error: `Minimum withdrawal for ${methodCfg.name} is ৳${methodCfg.minBdt}.` };
+  }
+
+  const receiveLabel = formatReceiveLabel(method, normalizedAmount);
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('id')
+      .eq('telegram_id', telegramId)
+      .maybeSingle();
+    if (!userRow) return { ok: false, error: 'User not found.' };
+
+    const { data: result, error } = await supabase.rpc('request_withdrawal', {
+      p_user_id: userRow.id,
+      p_method: method,
+      p_amount_bdt: normalizedAmount,
+      p_account_number: cleanAccount,
+      p_receive_label: receiveLabel,
+    });
+    if (error || !result?.ok) {
+      return { ok: false, error: result?.error || 'Could not process withdrawal.' };
+    }
+    const payload = await ensureUserAndBootstrap({ telegramId });
+    return { ok: true, payload };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.telegramId === telegramId);
+  if (!user) return { ok: false, error: 'User not found.' };
+
+  if (user.balanceBdt < normalizedAmount) {
+    return { ok: false, error: 'Insufficient balance for this withdrawal.' };
+  }
+
+  user.balanceBdt = Number((user.balanceBdt - normalizedAmount).toFixed(2));
+  user.totalWithdrawnBdt = Number((user.totalWithdrawnBdt + normalizedAmount).toFixed(2));
+
+  db.withdrawals.unshift({
+    id: crypto.randomUUID(),
+    userId: user.id,
+    method,
+    amountBdt: normalizedAmount,
+    receiveLabel,
+    accountNumber: cleanAccount,
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  });
+
+  saveLocalDb(db);
+  const payload = await ensureUserAndBootstrap({ telegramId });
+  return { ok: true, payload };
+}
+
+export async function applyReferralCodeForUser(
+  telegramId: number,
+  code: string,
+): Promise<{ ok: boolean; error?: string; payload?: AppBootstrapPayload }> {
+  const cleanCode = code.trim().toUpperCase();
+  if (!cleanCode) return { ok: false, error: 'Enter a valid referral code.' };
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('id')
+      .eq('telegram_id', telegramId)
+      .maybeSingle();
+    if (!userRow) return { ok: false, error: 'User not found.' };
+
+    const { data: result, error } = await supabase.rpc('apply_referral_bonus', {
+      p_referred_user_id: userRow.id,
+      p_referral_code: cleanCode,
+    });
+    if (error || !result?.ok) {
+      return { ok: false, error: result?.error || 'Could not apply referral code.' };
+    }
+    const payload = await ensureUserAndBootstrap({ telegramId });
+    return { ok: true, payload };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.telegramId === telegramId);
+  if (!user) return { ok: false, error: 'User not found.' };
+
+  if (user.referredBy) return { ok: false, error: 'A referral code has already been applied.' };
+  if (user.referralCode.toUpperCase() === cleanCode) {
+    return { ok: false, error: 'You cannot use your own referral code.' };
+  }
+
+  const referrer = db.users.find((u) => u.referralCode.toUpperCase() === cleanCode);
+  if (!referrer) {
+    // Allow testing the invite experience in preview by recording a friendly validation message
+    return { ok: false, error: 'Referral code not found. Share your own code to invite friends!' };
+  }
+
+  user.referredBy = referrer.id;
+  referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
+  referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
+  referrer.referralCount += 1;
+  referrer.referralEarningsBdt = Number((referrer.referralEarningsBdt + REFERRAL_BONUS_BDT).toFixed(2));
+
+  db.referrals.unshift({
+    id: crypto.randomUUID(),
+    referrerId: referrer.id,
+    referredUserId: user.id,
+    referredName: user.firstName,
+    referredUsername: user.username,
+    bonusBdt: REFERRAL_BONUS_BDT,
+    status: 'credited',
+    createdAt: new Date().toISOString(),
+  });
+
+  saveLocalDb(db);
+  const payload = await ensureUserAndBootstrap({ telegramId });
+  return { ok: true, payload };
+}
+
+export async function performTreeAction(
+  telegramId: number,
+  action: 'water' | 'sunlight' | 'stage',
+  stage?: number,
+): Promise<{ ok: boolean; payload?: AppBootstrapPayload }> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: u } = await supabase
+      .from('users')
+      .select('id, tree_water, tree_sunlight, tree_xp, tree_stage')
+      .eq('telegram_id', telegramId)
+      .maybeSingle();
+    if (!u) return { ok: false };
+
+    let treeWater = Number(u.tree_water);
+    let treeSunlight = Number(u.tree_sunlight);
+    let treeXp = Number(u.tree_xp);
+    let treeStage = Number(u.tree_stage);
+
+    if (action === 'water') {
+      treeWater = Math.min(100, treeWater + 12);
+      treeXp += 15;
+    } else if (action === 'sunlight') {
+      treeSunlight = Math.min(100, treeSunlight + 12);
+      treeXp += 15;
+    } else if (action === 'stage' && stage) {
+      treeStage = Math.min(5, Math.max(1, Math.round(stage)));
+    }
+
+    await supabase
+      .from('users')
+      .update({
+        tree_water: treeWater,
+        tree_sunlight: treeSunlight,
+        tree_xp: treeXp,
+        tree_stage: treeStage,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', u.id);
+
+    const payload = await ensureUserAndBootstrap({ telegramId });
+    return { ok: true, payload };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.telegramId === telegramId);
+  if (!user) return { ok: false };
+
+  if (action === 'water') {
+    user.treeWater = Math.min(100, user.treeWater + 12);
+    user.treeXp += 15;
+  } else if (action === 'sunlight') {
+    user.treeSunlight = Math.min(100, user.treeSunlight + 12);
+    user.treeXp += 15;
+  } else if (action === 'stage' && stage) {
+    user.treeStage = Math.min(5, Math.max(1, Math.round(stage)));
+  }
+
+  saveLocalDb(db);
+  const payload = await ensureUserAndBootstrap({ telegramId });
+  return { ok: true, payload };
+}

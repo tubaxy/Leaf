@@ -1,0 +1,280 @@
+-- =====================================================================
+-- Leaf | তারু — Complete Supabase PostgreSQL Schema
+-- Run this SQL inside your Supabase Dashboard -> SQL Editor
+-- =====================================================================
+
+create extension if not exists "pgcrypto";
+
+-- 1. Users table (linked to Telegram user ID)
+create table if not exists public.users (
+  id uuid primary key default gen_random_uuid(),
+  telegram_id bigint unique not null,
+  username text,
+  first_name text not null default 'Friend',
+  last_name text,
+  avatar_url text,
+  referral_code text unique not null,
+  referred_by uuid references public.users(id) on delete set null,
+  balance_bdt numeric(12,2) not null default 0.00 check (balance_bdt >= 0),
+  total_earned_bdt numeric(12,2) not null default 0.00 check (total_earned_bdt >= 0),
+  total_withdrawn_bdt numeric(12,2) not null default 0.00 check (total_withdrawn_bdt >= 0),
+  ads_watched integer not null default 0,
+  tasks_completed integer not null default 0,
+  referral_count integer not null default 0,
+  referral_earnings_bdt numeric(12,2) not null default 0.00,
+  leaf_streak integer not null default 1,
+  last_checkin_date date,
+  tree_stage integer not null default 2 check (tree_stage between 1 and 5),
+  tree_water integer not null default 68 check (tree_water between 0 and 100),
+  tree_sunlight integer not null default 82 check (tree_sunlight between 0 and 100),
+  tree_xp integer not null default 140 check (tree_xp >= 0),
+  is_banned boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_users_telegram_id on public.users(telegram_id);
+create index if not exists idx_users_referral_code on public.users(referral_code);
+
+-- 2. Tasks & Adsgram Ad Offers
+create table if not exists public.tasks (
+  id text primary key,
+  title text not null,
+  title_bn text not null,
+  description text not null,
+  category text not null check (category in ('adsgram', 'telegram', 'social', 'daily')),
+  reward_bdt numeric(10,2) not null check (reward_bdt > 0),
+  daily_limit integer not null default 1,
+  cooldown_seconds integer not null default 0,
+  action_url text,
+  adsgram_block_id text,
+  sort_order integer not null default 0,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 3. Task completion ledger
+create table if not exists public.task_completions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  task_id text not null references public.tasks(id) on delete cascade,
+  reward_bdt numeric(10,2) not null,
+  completed_date date not null default current_date,
+  source text not null default 'miniapp',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_task_completions_user_date
+  on public.task_completions(user_id, task_id, completed_date);
+
+-- 4. Referrals ledger (৳10 per valid referral)
+create table if not exists public.referrals (
+  id uuid primary key default gen_random_uuid(),
+  referrer_id uuid not null references public.users(id) on delete cascade,
+  referred_user_id uuid unique not null references public.users(id) on delete cascade,
+  bonus_bdt numeric(10,2) not null default 10.00,
+  status text not null default 'credited' check (status in ('pending', 'credited', 'rejected')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_referrals_referrer on public.referrals(referrer_id);
+
+-- 5. Withdrawals (bKash, Nagad, Rocket, Upay, Binance, Telegram Stars)
+create table if not exists public.withdrawals (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  method text not null check (method in ('bkash', 'nagad', 'rocket', 'upay', 'binance', 'telegram_stars')),
+  amount_bdt numeric(12,2) not null check (amount_bdt > 0),
+  receive_label text not null,
+  account_number text not null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'paid', 'rejected')),
+  admin_note text,
+  created_at timestamptz not null default now(),
+  processed_at timestamptz
+);
+
+create index if not exists idx_withdrawals_user on public.withdrawals(user_id, created_at desc);
+
+-- =====================================================================
+-- Atomic RPC: Complete Task & Credit Balance
+-- =====================================================================
+create or replace function public.complete_task_and_credit(
+  p_user_id uuid,
+  p_task_id text,
+  p_source text default 'miniapp'
+)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  v_task public.tasks%rowtype;
+  v_user public.users%rowtype;
+  v_done_today integer;
+  v_new_xp integer;
+  v_new_stage integer;
+begin
+  select * into v_task from public.tasks where id = p_task_id and is_active = true;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Task not found or inactive.');
+  end if;
+
+  select * into v_user from public.users where id = p_user_id for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'User not found.');
+  end if;
+
+  select count(*) into v_done_today
+  from public.task_completions
+  where user_id = p_user_id
+    and task_id = p_task_id
+    and completed_date = current_date;
+
+  if v_done_today >= v_task.daily_limit then
+    return jsonb_build_object('ok', false, 'error', 'Daily limit reached for this task.');
+  end if;
+
+  insert into public.task_completions(user_id, task_id, reward_bdt, completed_date, source)
+  values (p_user_id, p_task_id, v_task.reward_bdt, current_date, p_source);
+
+  v_new_xp := v_user.tree_xp + case when v_task.category = 'adsgram' then 20 else 35 end;
+  v_new_stage := least(5, greatest(1, 1 + floor(v_new_xp / 180)::integer));
+
+  update public.users
+  set balance_bdt = balance_bdt + v_task.reward_bdt,
+      total_earned_bdt = total_earned_bdt + v_task.reward_bdt,
+      ads_watched = ads_watched + case when v_task.category = 'adsgram' then 1 else 0 end,
+      tasks_completed = tasks_completed + 1,
+      tree_xp = v_new_xp,
+      tree_stage = v_new_stage,
+      tree_sunlight = least(100, tree_sunlight + 8),
+      last_checkin_date = case when v_task.category = 'daily' then current_date else last_checkin_date end,
+      updated_at = now()
+  where id = p_user_id
+  returning * into v_user;
+
+  return jsonb_build_object(
+    'ok', true,
+    'reward_bdt', v_task.reward_bdt,
+    'balance_bdt', v_user.balance_bdt,
+    'completed_today', v_done_today + 1
+  );
+end;
+$$;
+
+-- =====================================================================
+-- Atomic RPC: Apply Referral Bonus (৳10 per referral)
+-- =====================================================================
+create or replace function public.apply_referral_bonus(
+  p_referred_user_id uuid,
+  p_referral_code text
+)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  v_referrer public.users%rowtype;
+  v_referred public.users%rowtype;
+  v_bonus numeric(10,2) := 10.00;
+begin
+  select * into v_referred from public.users where id = p_referred_user_id for update;
+  if not found or v_referred.referred_by is not null then
+    return jsonb_build_object('ok', false, 'error', 'Referral already applied or user missing.');
+  end if;
+
+  select * into v_referrer from public.users where upper(referral_code) = upper(p_referral_code) for update;
+  if not found or v_referrer.id = p_referred_user_id then
+    return jsonb_build_object('ok', false, 'error', 'Invalid referral code.');
+  end if;
+
+  insert into public.referrals(referrer_id, referred_user_id, bonus_bdt, status)
+  values (v_referrer.id, p_referred_user_id, v_bonus, 'credited');
+
+  update public.users
+  set referred_by = v_referrer.id,
+      updated_at = now()
+  where id = p_referred_user_id;
+
+  update public.users
+  set balance_bdt = balance_bdt + v_bonus,
+      total_earned_bdt = total_earned_bdt + v_bonus,
+      referral_count = referral_count + 1,
+      referral_earnings_bdt = referral_earnings_bdt + v_bonus,
+      updated_at = now()
+  where id = v_referrer.id;
+
+  return jsonb_build_object('ok', true, 'bonus_bdt', v_bonus);
+end;
+$$;
+
+-- =====================================================================
+-- Atomic RPC: Request Withdrawal
+-- =====================================================================
+create or replace function public.request_withdrawal(
+  p_user_id uuid,
+  p_method text,
+  p_amount_bdt numeric,
+  p_account_number text,
+  p_receive_label text
+)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  v_user public.users%rowtype;
+  v_withdrawal public.withdrawals%rowtype;
+begin
+  if p_amount_bdt <= 0 then
+    return jsonb_build_object('ok', false, 'error', 'Invalid withdrawal amount.');
+  end if;
+
+  select * into v_user from public.users where id = p_user_id for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'User not found.');
+  end if;
+
+  if v_user.balance_bdt < p_amount_bdt then
+    return jsonb_build_object('ok', false, 'error', 'Insufficient balance.');
+  end if;
+
+  update public.users
+  set balance_bdt = balance_bdt - p_amount_bdt,
+      total_withdrawn_bdt = total_withdrawn_bdt + p_amount_bdt,
+      updated_at = now()
+  where id = p_user_id;
+
+  insert into public.withdrawals(user_id, method, amount_bdt, account_number, receive_label, status)
+  values (p_user_id, p_method, p_amount_bdt, p_account_number, p_receive_label, 'pending')
+  returning * into v_withdrawal;
+
+  return jsonb_build_object('ok', true, 'withdrawal_id', v_withdrawal.id, 'balance_bdt', v_user.balance_bdt - p_amount_bdt);
+end;
+$$;
+
+-- =====================================================================
+-- Seed initial tasks
+-- =====================================================================
+insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, sort_order)
+values
+  ('adsgram-reward-1', 'Watch Short Video', 'ভিডিও অ্যাড দেখুন', 'Watch a short sponsored video to claim instant Taka.', 'adsgram', 1.50, 12, 15, null, 1),
+  ('adsgram-reward-2', 'Bonus Reward Ad', 'বোনাস রিওয়ার্ড অ্যাড', 'Open a quick sponsored card inside Telegram and earn more.', 'adsgram', 2.00, 8, 20, null, 2),
+  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তারু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, 3),
+  ('join-official-channel', 'Join Leaf | তারু Channel', 'অফিসিয়াল চ্যানেলে জয়েন করুন', 'Stay updated with payment proofs, new tasks, and Tree Game news.', 'telegram', 5.00, 1, 0, 'https://t.me/LeafTaruOfficial', 4),
+  ('join-community-group', 'Join Community Group', 'কমিউনিটি গ্রুপে যুক্ত হোন', 'Meet other earners, ask questions, and share referral tips.', 'telegram', 4.00, 1, 0, 'https://t.me/LeafTaruChat', 5),
+  ('follow-social-page', 'Follow Leaf Social Updates', 'সোশ্যাল পেজ ফলো করুন', 'Check out our newest botanical rewards and bonus drops.', 'social', 3.50, 1, 0, 'https://t.me/LeafTaruOfficial', 6)
+on conflict (id) do nothing;
+
+-- =====================================================================
+-- Row Level Security (server uses service_role key; clients stay locked)
+-- =====================================================================
+alter table public.users enable row level security;
+alter table public.tasks enable row level security;
+alter table public.task_completions enable row level security;
+alter table public.referrals enable row level security;
+alter table public.withdrawals enable row level security;
+
+create policy "Allow public read active tasks"
+  on public.tasks for select
+  using (is_active = true);
