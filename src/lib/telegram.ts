@@ -119,16 +119,26 @@ export async function tryShowAdsgramSdk(
   try {
     const controller = window.Adsgram.init({ blockId: cleanBlockId, debug: false });
     const res = await controller.show();
+    const rawMsg = typeof res?.description === 'string' ? res.description : '';
+    const friendlyMsg =
+      !rawMsg || /adsgram|http|\/\/|moderation|unit/i.test(rawMsg)
+        ? 'No video available right now. Please try again shortly.'
+        : rawMsg;
     return {
       usedSdk: true,
       done: Boolean(res?.done),
-      message: res?.description || 'Please finish watching the video to earn your reward.',
+      message: res?.done ? '' : friendlyMsg,
     };
   } catch (err) {
-    const description =
+    const rawMsg =
       err && typeof err === 'object' && 'description' in err && typeof err.description === 'string'
         ? err.description
-        : 'No video available right now. Please try again shortly.';
-    return { usedSdk: true, done: false, message: description };
+        : '';
+    const friendlyMsg = /moderation/i.test(rawMsg)
+      ? 'Video ads are currently under review. Please try again soon.'
+      : !rawMsg || /adsgram|http|\/\/|unit/i.test(rawMsg)
+        ? 'No video available right now. Please try again shortly.'
+        : rawMsg;
+    return { usedSdk: true, done: false, message: friendlyMsg };
   }
 }

@@ -388,7 +388,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed top-16 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-lg border ${
+          className={`fixed top-16 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-lg border ${
             toast.kind === 'success'
               ? 'bg-[#0F2418] text-white border-[#15803D]'
               : 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
@@ -399,7 +399,7 @@ export default function App() {
           ) : (
             <AlertCircle className="h-4 w-4 text-[#B91C1C] shrink-0" />
           )}
-          <span className="whitespace-nowrap">{toast.text}</span>
+          <span className="leading-snug break-words">{toast.text}</span>
         </div>
       )}
     </div>

@@ -27,7 +27,7 @@ async function tgCall(method: string, payload: Record<string, unknown>) {
 }
 
 const MINI_APP_SHORT_NAME =
-  (process.env.TELEGRAM_MINI_APP_NAME || 'app').replace(/^\/+|\/+$/g, '') || 'app';
+  (process.env.TELEGRAM_MINI_APP_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
 
 function makeReferralLink(code: string) {
   return `https://t.me/${BOT_USERNAME}/${MINI_APP_SHORT_NAME}?startapp=ref_${code}`;
@@ -62,7 +62,7 @@ async function handleUpdate(update: {
     });
 
     const refLine = data.referralJustApplied
-      ? `🎁 রেফারেল সফল হয়েছে! +৳10.00 রেফার বোনাস ক্রেডিট হয়েছে।\n`
+      ? `🎁 রেফারেল বোনাস সফল! আপনার ব্যালেন্সে +৳10.00 যোগ হয়েছে।\n`
       : '';
 
     await tgCall('sendMessage', {

@@ -251,7 +251,7 @@ async function startServer() {
             referralCode: refParam,
           });
           const refLine = data.referralJustApplied
-            ? `🎁 রেফারেল সফল হয়েছে! +৳10.00 রেফার বোনাস ক্রেডিট হয়েছে।\n`
+            ? `🎁 রেফারেল বোনাস সফল! আপনার ব্যালেন্সে +৳10.00 যোগ হয়েছে।\n`
             : '';
           await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
             method: 'POST',

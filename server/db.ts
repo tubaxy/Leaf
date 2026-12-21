@@ -73,7 +73,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 12,
     cooldownSeconds: 15,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || '66917',
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || '66932',
     sortOrder: 1,
     isActive: true,
   },
@@ -87,7 +87,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 8,
     cooldownSeconds: 20,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID_2 || process.env.ADSGRAM_BLOCK_ID || '66917',
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID_2 || process.env.ADSGRAM_BLOCK_ID || '66932',
     sortOrder: 2,
     isActive: true,
   },
@@ -115,7 +115,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 10,
     cooldownSeconds: 10,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66918',
+    adsgramBlockId: process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933',
     sortOrder: 4,
     isActive: true,
   },
@@ -293,10 +293,10 @@ async function notifyReferrerOnTelegram(
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
   const miniAppShortName =
-    (process.env.TELEGRAM_MINI_APP_NAME || 'app').replace(/^\/+|\/+$/g, '') || 'app';
-  const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '66917').trim();
+    (process.env.TELEGRAM_MINI_APP_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
+  const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '66932').trim();
   const adsgramBlockId2 = (process.env.ADSGRAM_BLOCK_ID_2 || adsgramBlockId).trim();
-  const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66918').trim();
+  const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933').trim();
   let referralJustApplied = false;
 
   if (isSupabaseConfigured()) {
@@ -479,6 +479,8 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       );
       if (referrer) {
         user.referredBy = referrer.id;
+        user.balanceBdt = Number((user.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
+        user.totalEarnedBdt = Number((user.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
         referralJustApplied = true;
         referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
         referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
@@ -747,6 +749,8 @@ export async function applyReferralCodeForUser(
   }
 
   user.referredBy = referrer.id;
+  user.balanceBdt = Number((user.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
+  user.totalEarnedBdt = Number((user.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
   referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
   referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
   referrer.referralCount += 1;

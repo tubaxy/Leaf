@@ -98,7 +98,7 @@ export function buildReferralLink(
   referralCode: string,
 ): string {
   const cleanBot = botUsername.replace(/^@/, '');
-  const cleanApp = miniAppShortName.replace(/^\/+|\/+$/g, '') || 'app';
+  const cleanApp = miniAppShortName.replace(/^\/+|\/+$/g, '') || 'onx';
   return `https://t.me/${cleanBot}/${cleanApp}?startapp=ref_${referralCode}`;
 }
 

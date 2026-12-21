@@ -193,6 +193,8 @@ begin
 
   update public.users
   set referred_by = v_referrer.id,
+      balance_bdt = balance_bdt + v_bonus,
+      total_earned_bdt = total_earned_bdt + v_bonus,
       updated_at = now()
   where id = p_referred_user_id;
 
@@ -263,10 +265,10 @@ where id in ('join-official-channel', 'join-community-group', 'follow-social-pag
 
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
-  ('adsgram-reward-1', 'Watch Short Video', 'ভিডিও অ্যাড দেখুন', 'Watch a short sponsored video to claim instant Taka.', 'adsgram', 1.50, 12, 15, null, '66917', 1),
-  ('adsgram-reward-2', 'Bonus Reward Ad', 'বোনাস রিওয়ার্ড অ্যাড', 'View a quick sponsored reward ad and earn extra Taka.', 'adsgram', 2.00, 8, 20, null, '66917', 2),
+  ('adsgram-reward-1', 'Watch Short Video', 'ভিডিও অ্যাড দেখুন', 'Watch a short sponsored video to claim instant Taka.', 'adsgram', 1.50, 12, 15, null, '66932', 1),
+  ('adsgram-reward-2', 'Bonus Reward Ad', 'বোনাস রিওয়ার্ড অ্যাড', 'View a quick sponsored reward ad and earn extra Taka.', 'adsgram', 2.00, 8, 20, null, '66932', 2),
   ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তারু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 3),
-  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66918', 4)
+  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 4)
 on conflict (id) do update set
   adsgram_block_id = excluded.adsgram_block_id,
   sort_order = excluded.sort_order,
