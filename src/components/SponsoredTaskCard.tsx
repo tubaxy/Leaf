@@ -11,8 +11,9 @@ type LoadStatus = 'loading' | 'ready' | 'empty';
 
 /**
  * Renders the native `<adsgram-task>` web component (blockId format: `task-XXXX`)
- * with a polished emerald loading skeleton while tasks fetch (30s–2m on slow networks),
- * automatic ready detection, and a Retry state if no task is returned.
+ * with fast readiness detection, full-width off-opacity layout while fetching
+ * (avoiding `sr-only` 1px collapse), and stable event listeners via ref so
+ * parent re-renders never reset the loading state.
  */
 export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   blockId,
@@ -20,6 +21,9 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   onReward,
 }) => {
   const ref = useRef<HTMLElement | null>(null);
+  const onRewardRef = useRef(onReward);
+  onRewardRef.current = onReward;
+
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [attempt, setAttempt] = useState(0);
 
@@ -31,17 +35,23 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     const el = ref.current;
     if (!el || !isValidBlock || !isTelegram) return;
 
+    let disposed = false;
     setStatus('loading');
 
     const handleReward = () => {
-      onReward();
+      onRewardRef.current();
     };
     const handleEmpty = () => {
-      setStatus('empty');
+      if (!disposed) setStatus('empty');
+    };
+
+    const hasRenderedContent = () => {
+      const rect = el.getBoundingClientRect();
+      return el.offsetHeight > 24 || rect.height > 24;
     };
 
     const markReadyIfRendered = () => {
-      if (el.offsetHeight > 28) {
+      if (!disposed && hasRenderedContent()) {
         setStatus('ready');
       }
     };
@@ -51,30 +61,49 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     el.addEventListener('onError', handleEmpty);
     el.addEventListener('onTooLongSession', handleEmpty);
 
-    const observer = new MutationObserver(markReadyIfRendered);
-    observer.observe(el, { childList: true, subtree: true, attributes: true });
+    const mutationObserver = new MutationObserver(markReadyIfRendered);
+    mutationObserver.observe(el, { childList: true, subtree: true, attributes: true });
 
-    const interval = window.setInterval(markReadyIfRendered, 600);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(markReadyIfRendered);
+      resizeObserver.observe(el);
+    }
+
+    if (typeof customElements !== 'undefined' && 'whenDefined' in customElements) {
+      void customElements.whenDefined('adsgram-task').then(() => {
+        if (!disposed) markReadyIfRendered();
+      });
+    }
+
+    // Immediate + fast polling so ready tasks reveal without delay
+    markReadyIfRendered();
+    const interval = window.setInterval(markReadyIfRendered, 200);
+
     // Stop spinning after 2 minutes if no banner event fired
     const timeout = window.setTimeout(() => {
-      setStatus((prev) => (prev === 'loading' && el.offsetHeight <= 28 ? 'empty' : prev));
+      if (!disposed && !hasRenderedContent()) {
+        setStatus('empty');
+      }
     }, 120_000);
 
     return () => {
+      disposed = true;
       el.removeEventListener('reward', handleReward);
       el.removeEventListener('onBannerNotFound', handleEmpty);
       el.removeEventListener('onError', handleEmpty);
       el.removeEventListener('onTooLongSession', handleEmpty);
-      observer.disconnect();
+      mutationObserver.disconnect();
+      resizeObserver?.disconnect();
       window.clearInterval(interval);
       window.clearTimeout(timeout);
     };
-  }, [attempt, cleanBlockId, isTelegram, isValidBlock, onReward]);
+  }, [attempt, cleanBlockId, isTelegram, isValidBlock]);
 
   if (!isValidBlock) return null;
 
   return (
-    <div className="leaf-card overflow-hidden p-4 sm:p-5 md:col-span-2">
+    <div className="leaf-card relative overflow-hidden p-4 sm:p-5">
       {!isTelegram ? (
         <div className="flex flex-col items-center justify-center py-5 text-center">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E8F5EB] text-[#15803D]">
@@ -86,7 +115,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
           </p>
         </div>
       ) : (
-        <>
+        <div className="relative">
           {status === 'loading' && (
             <div className="flex flex-col items-center justify-center py-4 text-center">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#E6F6EA] to-[#D1F2DC] text-[#15803D]">
@@ -136,7 +165,14 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
             </div>
           )}
 
-          <div className={status === 'ready' ? 'block' : 'sr-only'}>
+          {/* Keep full width layout during load so custom element measures and reveals instantly */}
+          <div
+            className={
+              status === 'ready'
+                ? 'relative block w-full'
+                : 'pointer-events-none absolute inset-x-0 top-0 w-full opacity-0'
+            }
+          >
             {React.createElement(
               'adsgram-task',
               {
@@ -161,7 +197,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
               </div>,
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   );
