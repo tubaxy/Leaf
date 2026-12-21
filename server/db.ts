@@ -106,48 +106,6 @@ const SEED_TASKS: LocalDbTask[] = [
     isActive: true,
   },
   {
-    id: 'join-official-channel',
-    title: 'Join Leaf | তারু Channel',
-    titleBn: 'অফিসিয়াল চ্যানেলে জয়েন করুন',
-    description: 'Follow payout updates, new reward tasks, and Tree Game launch alerts.',
-    category: 'telegram',
-    rewardBdt: 5.0,
-    dailyLimit: 1,
-    cooldownSeconds: 0,
-    actionUrl: 'https://t.me/LeafTaruOfficial',
-    adsgramBlockId: null,
-    sortOrder: 4,
-    isActive: true,
-  },
-  {
-    id: 'join-community-group',
-    title: 'Join Community Group',
-    titleBn: 'কমিউনিটি গ্রুপে যুক্ত হোন',
-    description: 'Chat with fellow earners and share referral tips inside Telegram.',
-    category: 'telegram',
-    rewardBdt: 4.0,
-    dailyLimit: 1,
-    cooldownSeconds: 0,
-    actionUrl: 'https://t.me/LeafTaruChat',
-    adsgramBlockId: null,
-    sortOrder: 5,
-    isActive: true,
-  },
-  {
-    id: 'follow-social-page',
-    title: 'Share Leaf | তারু Update',
-    titleBn: 'আপডেট পোস্ট শেয়ার করুন',
-    description: 'Read our weekly reward post to collect bonus Taka for your wallet.',
-    category: 'social',
-    rewardBdt: 3.5,
-    dailyLimit: 1,
-    cooldownSeconds: 0,
-    actionUrl: 'https://t.me/LeafTaruOfficial',
-    adsgramBlockId: null,
-    sortOrder: 6,
-    isActive: true,
-  },
-  {
     id: 'sponsored-task-1',
     title: 'Sponsored Partner Task',
     titleBn: 'স্পনসরড চ্যানেল টাস্ক',
@@ -158,7 +116,7 @@ const SEED_TASKS: LocalDbTask[] = [
     cooldownSeconds: 10,
     actionUrl: null,
     adsgramBlockId: process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66918',
-    sortOrder: 7,
+    sortOrder: 4,
     isActive: true,
   },
 ];
@@ -176,7 +134,20 @@ function makeReferralCode(telegramId: number): string {
 export function isSupabaseConfigured(): boolean {
   const url = process.env.SUPABASE_URL?.trim();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  return Boolean(url && key && url.startsWith('http') && !url.includes('your-project-ref'));
+  return Boolean(
+    url &&
+      key &&
+      url.startsWith('http') &&
+      !url.includes('your-project-ref') &&
+      !url.includes('YOUR_SUPABASE') &&
+      !key.includes('your-supabase') &&
+      !key.includes('YOUR_SUPABASE'),
+  );
+}
+
+class NoopWebSocket {
+  close() {}
+  send() {}
 }
 
 let supabaseClient: SupabaseClient | null = null;
@@ -185,7 +156,10 @@ function getSupabase(): SupabaseClient {
     supabaseClient = createClient(
       process.env.SUPABASE_URL!.trim(),
       process.env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
-      { auth: { persistSession: false, autoRefreshToken: false } },
+      {
+        auth: { persistSession: false, autoRefreshToken: false },
+        realtime: { transport: NoopWebSocket as unknown as typeof WebSocket },
+      },
     );
   }
   return supabaseClient;
@@ -209,15 +183,22 @@ function loadLocalDb(): LocalDbSchema {
   try {
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<LocalDbSchema>;
+    const mockTaskIds = new Set([
+      'join-official-channel',
+      'join-community-group',
+      'follow-social-page',
+    ]);
     const rawTasks =
       Array.isArray(parsed.tasks) && parsed.tasks.length > 0 ? parsed.tasks : SEED_TASKS;
-    const sanitizedTasks = rawTasks.map((t) => {
-      const seed = SEED_TASKS.find((s) => s.id === t.id);
-      if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
-        return { ...t, title: seed.title, titleBn: seed.titleBn, description: seed.description };
-      }
-      return t;
-    });
+    const sanitizedTasks = rawTasks
+      .filter((t) => !mockTaskIds.has(t.id))
+      .map((t) => {
+        const seed = SEED_TASKS.find((s) => s.id === t.id);
+        if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
+          return { ...t, title: seed.title, titleBn: seed.titleBn, description: seed.description };
+        }
+        return t;
+      });
     const cleanReferrals = (Array.isArray(parsed.referrals) ? parsed.referrals : []).filter(
       (r) => !String(r.referredUserId || '').startsWith('seed-ref-'),
     );
@@ -326,7 +307,10 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       .eq('telegram_id', input.telegramId)
       .maybeSingle();
 
-    if (findErr) throw new Error('Unable to load user profile.');
+    if (findErr) {
+      console.error('Supabase user lookup error:', findErr.message);
+      throw new Error('Unable to load user profile.');
+    }
 
     let userRow = existing;
     if (!userRow) {
@@ -342,7 +326,10 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         })
         .select('*')
         .single();
-      if (insErr) throw new Error('Unable to create user profile.');
+      if (insErr) {
+        console.error('Supabase user insert error:', insErr.message);
+        throw new Error('Unable to create user profile.');
+      }
       userRow = inserted;
 
       if (input.referralCode) {
