@@ -263,7 +263,8 @@ values
   ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তারু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, 3),
   ('join-official-channel', 'Join Leaf | তারু Channel', 'অফিসিয়াল চ্যানেলে জয়েন করুন', 'Stay updated with payment proofs, new tasks, and Tree Game news.', 'telegram', 5.00, 1, 0, 'https://t.me/LeafTaruOfficial', 4),
   ('join-community-group', 'Join Community Group', 'কমিউনিটি গ্রুপে যুক্ত হোন', 'Meet other earners, ask questions, and share referral tips.', 'telegram', 4.00, 1, 0, 'https://t.me/LeafTaruChat', 5),
-  ('follow-social-page', 'Follow Leaf Social Updates', 'সোশ্যাল পেজ ফলো করুন', 'Check out our newest botanical rewards and bonus drops.', 'social', 3.50, 1, 0, 'https://t.me/LeafTaruOfficial', 6)
+  ('follow-social-page', 'Follow Leaf Social Updates', 'সোশ্যাল পেজ ফলো করুন', 'Check out our newest botanical rewards and bonus drops.', 'social', 3.50, 1, 0, 'https://t.me/LeafTaruOfficial', 6),
+  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 7)
 on conflict (id) do nothing;
 
 -- =====================================================================

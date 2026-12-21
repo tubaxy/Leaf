@@ -277,7 +277,24 @@ export default function App() {
           <TasksView
             tasks={data.tasks}
             busyTaskId={busyTaskId}
+            adsgramTaskBlockId={data.adsgramTaskBlockId}
             onStartTask={handleStartTask}
+            onSponsoredTaskReward={() => {
+              const meta = data.tasks.find((t) => t.id === 'sponsored-task-1') || {
+                id: 'sponsored-task-1',
+                title: 'Sponsored Partner Task',
+                titleBn: 'স্পনসরড চ্যানেল টাস্ক',
+                description: '',
+                category: 'adsgram' as const,
+                rewardBdt: 2.5,
+                dailyLimit: 10,
+                completedToday: 0,
+                cooldownSeconds: 10,
+                actionUrl: null,
+                adsgramBlockId: data.adsgramTaskBlockId,
+              };
+              void finishTaskCompletion(meta, 'adsgram');
+            }}
           />
         )}
 

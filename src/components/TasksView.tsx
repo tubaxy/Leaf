@@ -2,17 +2,36 @@ import React from 'react';
 import { CalendarCheck, CheckCircle2, ExternalLink, Play, Send } from 'lucide-react';
 import type { TaskItem } from '../../shared/types.ts';
 import { LeafWatermark } from './LeafCardEffects.tsx';
+import { SponsoredTaskCard } from './SponsoredTaskCard.tsx';
 
 interface TasksViewProps {
   tasks: TaskItem[];
   busyTaskId: string | null;
+  adsgramTaskBlockId: string;
   onStartTask: (task: TaskItem) => void;
+  onSponsoredTaskReward: () => void;
 }
 
-export const TasksView: React.FC<TasksViewProps> = ({ tasks, busyTaskId, onStartTask }) => {
+export const TasksView: React.FC<TasksViewProps> = ({
+  tasks,
+  busyTaskId,
+  adsgramTaskBlockId,
+  onStartTask,
+  onSponsoredTaskReward,
+}) => {
+  const sponsoredMeta = tasks.find((t) => t.id === 'sponsored-task-1');
+  const visibleTasks = tasks.filter((t) => t.id !== 'sponsored-task-1');
+
   return (
     <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-      {tasks.map((task) => {
+      {adsgramTaskBlockId && (
+        <SponsoredTaskCard
+          blockId={adsgramTaskBlockId}
+          rewardBdt={sponsoredMeta?.rewardBdt ?? 2.5}
+          onReward={onSponsoredTaskReward}
+        />
+      )}
+      {visibleTasks.map((task) => {
         const isDone = task.completedToday >= task.dailyLimit;
         const isBusy = busyTaskId === task.id;
         const pct = Math.min(100, (task.completedToday / task.dailyLimit) * 100);

@@ -73,7 +73,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 12,
     cooldownSeconds: 15,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || null,
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || '66917',
     sortOrder: 1,
     isActive: true,
   },
@@ -87,7 +87,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 8,
     cooldownSeconds: 20,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID_2 || process.env.ADSGRAM_BLOCK_ID || null,
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID_2 || process.env.ADSGRAM_BLOCK_ID || '66917',
     sortOrder: 2,
     isActive: true,
   },
@@ -145,6 +145,20 @@ const SEED_TASKS: LocalDbTask[] = [
     actionUrl: 'https://t.me/LeafTaruOfficial',
     adsgramBlockId: null,
     sortOrder: 6,
+    isActive: true,
+  },
+  {
+    id: 'sponsored-task-1',
+    title: 'Sponsored Partner Task',
+    titleBn: 'স্পনসরড চ্যানেল টাস্ক',
+    description: 'Join or open a partner task inside Telegram to earn Taka automatically.',
+    category: 'adsgram',
+    rewardBdt: 2.5,
+    dailyLimit: 10,
+    cooldownSeconds: 10,
+    actionUrl: null,
+    adsgramBlockId: process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66918',
+    sortOrder: 7,
     isActive: true,
   },
 ];
@@ -272,8 +286,9 @@ export interface TelegramIdentityInput {
 
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
-  const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '').trim();
+  const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '66917').trim();
   const adsgramBlockId2 = (process.env.ADSGRAM_BLOCK_ID_2 || adsgramBlockId).trim();
+  const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66918').trim();
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
@@ -393,6 +408,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       withdrawals,
       botUsername,
       adsgramBlockId,
+      adsgramTaskBlockId,
       referralBonusBdt: REFERRAL_BONUS_BDT,
     };
   }
@@ -511,6 +527,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     withdrawals,
     botUsername,
     adsgramBlockId,
+    adsgramTaskBlockId,
     referralBonusBdt: REFERRAL_BONUS_BDT,
   };
 }

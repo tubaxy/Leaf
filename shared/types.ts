@@ -86,6 +86,7 @@ export interface AppBootstrapPayload {
   withdrawals: WithdrawalEntry[];
   botUsername: string;
   adsgramBlockId: string;
+  adsgramTaskBlockId: string;
   referralBonusBdt: number;
 }
 
