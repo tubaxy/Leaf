@@ -74,24 +74,61 @@ export function openExternalLink(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+async function waitForAdsgramSdk(timeoutMs = 2000): Promise<boolean> {
+  if (window.Adsgram) return true;
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    if (window.Adsgram) return true;
+  }
+  return false;
+}
+
 /**
- * Attempts to display a real Adsgram rewarded video/interstitial ad when
- * running inside Telegram WebApp with a valid blockId.
- * Returns { usedSdk: false } when Adsgram SDK cannot display in browser preview,
- * allowing the UI to run the timed ad viewer smoothly.
+ * Displays a real Adsgram rewarded video/interstitial ad inside Telegram WebApp.
+ * Never falls back to a fake timer payout when a real ad fails, is skipped, or
+ * has no fill.
  */
 export async function tryShowAdsgramSdk(
   blockId: string,
-): Promise<{ usedSdk: boolean; done: boolean; message?: string }> {
-  const tgPresent = Boolean(window.Telegram?.WebApp?.initData);
-  if (!tgPresent || !window.Adsgram || !blockId || blockId === 'int-1234') {
-    return { usedSdk: false, done: false };
+): Promise<{
+  usedSdk: boolean;
+  done: boolean;
+  reason?: 'unconfigured' | 'outside_telegram';
+  message?: string;
+}> {
+  const cleanBlockId = blockId.trim();
+  if (!cleanBlockId || cleanBlockId === 'int-1234') {
+    return { usedSdk: false, done: false, reason: 'unconfigured' };
   }
+
+  const tgPresent = Boolean(window.Telegram?.WebApp?.initData);
+  if (!tgPresent) {
+    return { usedSdk: false, done: false, reason: 'outside_telegram' };
+  }
+
+  const loaded = await waitForAdsgramSdk();
+  if (!loaded || !window.Adsgram) {
+    return {
+      usedSdk: true,
+      done: false,
+      message: 'Video service is still loading. Please try again in a moment.',
+    };
+  }
+
   try {
-    const controller = window.Adsgram.init({ blockId });
+    const controller = window.Adsgram.init({ blockId: cleanBlockId, debug: false });
     const res = await controller.show();
-    return { usedSdk: true, done: Boolean(res?.done), message: res?.description };
-  } catch {
-    return { usedSdk: false, done: false };
+    return {
+      usedSdk: true,
+      done: Boolean(res?.done),
+      message: res?.description || 'Please finish watching the video to earn your reward.',
+    };
+  } catch (err) {
+    const description =
+      err && typeof err === 'object' && 'description' in err && typeof err.description === 'string'
+        ? err.description
+        : 'No video available right now. Please try again shortly.';
+    return { usedSdk: true, done: false, message: description };
   }
 }

@@ -7,8 +7,8 @@ import 'dotenv/config';
 import { ensureUserAndBootstrap } from '../server/db.ts';
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim();
-const MINI_APP_URL = process.env.APP_URL?.trim() || 'https://your-domain.com';
-const BOT_USERNAME = (process.env.TELEGRAM_BOT_USERNAME || 'LeafTaruBot').replace(/^@/, '');
+const MINI_APP_URL = process.env.APP_URL?.trim() || 'https://taskwallet.online';
+const BOT_USERNAME = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
 
 if (!BOT_TOKEN) {
   console.error('Missing TELEGRAM_BOT_TOKEN in .env');

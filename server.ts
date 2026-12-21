@@ -14,7 +14,7 @@ import {
 import type { WithdrawMethodId } from './shared/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
-const DEFAULT_PREVIEW_TELEGRAM_ID = 708451290;
+const DEFAULT_PREVIEW_TELEGRAM_ID = 0;
 
 interface ParsedTelegramUser {
   id: number;
@@ -92,13 +92,13 @@ function resolveRequestIdentity(req: Request) {
     };
   }
 
-  // Fallback for browser preview outside Telegram WebApp
+  // Neutral fallback when opened outside Telegram WebApp
   const queryRef = typeof req.query.ref === 'string' ? req.query.ref : undefined;
   return {
     telegramId: DEFAULT_PREVIEW_TELEGRAM_ID,
-    username: 'leaf_member',
-    firstName: 'Tanvir',
-    lastName: 'Hasan',
+    username: 'guest',
+    firstName: 'Guest',
+    lastName: '',
     referralCode: queryRef,
   };
 }
@@ -204,14 +204,21 @@ async function startServer() {
   app.get('/api/adsgram/callback', async (req: Request, res: Response) => {
     try {
       const secret = process.env.ADSGRAM_SECRET?.trim();
-      if (secret && req.query.secret !== secret) {
+      if (!secret) {
+        res.status(503).json({ error: 'S2S callback is not configured.' });
+        return;
+      }
+      const provided = String(req.query.secret || '');
+      const secretBuf = Buffer.from(secret);
+      const providedBuf = Buffer.from(provided);
+      if (secretBuf.length !== providedBuf.length || !crypto.timingSafeEqual(secretBuf, providedBuf)) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
       const userid = Number(req.query.userid);
-      const taskId = String(req.query.taskId || 'adsgram-reward-1');
-      if (!Number.isFinite(userid) || userid <= 0) {
-        res.status(400).json({ error: 'Missing userid' });
+      const taskId = String(req.query.taskId || 'adsgram-reward-1').trim();
+      if (!Number.isFinite(userid) || userid <= 0 || !taskId || taskId.length > 64) {
+        res.status(400).json({ error: 'Invalid callback parameters.' });
         return;
       }
       const result = await completeTaskForUser(userid, taskId, 'adsgram_s2s');
@@ -226,7 +233,7 @@ async function startServer() {
   app.post('/api/bot/webhook', async (req: Request, res: Response) => {
     try {
       const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-      const miniAppUrl = process.env.APP_URL?.trim() || 'https://your-domain.com';
+      const miniAppUrl = process.env.APP_URL?.trim() || 'https://taskwallet.online';
       const update = req.body;
       const message = update?.message;
 
@@ -250,7 +257,7 @@ async function startServer() {
               chat_id: message.chat.id,
               text:
                 `স্বাগতম Leaf | তারু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
-                `অ্যাডসগ্রাম অ্যাড ও টাস্ক করে টাকা আয় করুন, প্রতি রেফারে পান ৳10, আর বিকাশ / নগদ / রকেট / উপায় / Binance / Telegram Stars-এ উত্তোলন করুন।`,
+                `ভিডিও অ্যাড ও টাস্ক করে টাকা আয় করুন, প্রতি রেফারে পান ৳10, আর বিকাশ / নগদ / রকেট / উপায় / Binance / Telegram Stars-এ উত্তোলন করুন।`,
               reply_markup: {
                 inline_keyboard: [
                   [

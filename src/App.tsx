@@ -109,15 +109,21 @@ export default function App() {
       if (task.category === 'adsgram') {
         const blockId = task.adsgramBlockId || data?.adsgramBlockId || '';
         const sdkResult = await tryShowAdsgramSdk(blockId);
-        if (sdkResult.usedSdk) {
-          if (sdkResult.done) {
-            await finishTaskCompletion(task, 'adsgram');
+        if (!sdkResult.usedSdk) {
+          triggerHaptic('error');
+          if (sdkResult.reason === 'unconfigured') {
+            showToast('error', 'Video ads are not configured yet. Please check back soon.');
           } else {
-            showToast('error', sdkResult.message || 'Please finish watching the ad to earn reward.');
+            showToast('error', 'Open this app inside Telegram to watch video ads and earn.');
           }
           return;
         }
-        setAdModalTask(task);
+        if (sdkResult.done) {
+          await finishTaskCompletion(task, 'adsgram');
+        } else {
+          triggerHaptic('error');
+          showToast('error', sdkResult.message || 'Please finish watching the video to earn reward.');
+        }
         return;
       }
 

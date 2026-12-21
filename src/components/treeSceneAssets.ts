@@ -551,7 +551,7 @@ export function createDustMoteTexture(): THREE.CanvasTexture {
  */
 export function createLeafCardGeometry(): THREE.BufferGeometry {
   const makeBentCard = (rotY: number, tiltX: number, scale: number) => {
-    const geo = new THREE.PlaneGeometry(1.0, 1.08, 3, 3);
+    const geo = new THREE.PlaneGeometry(1.0, 1.08, 2, 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -875,3 +875,130 @@ export function taperOrganicBranch(
   }
   geo.computeVertexNormals();
 }
+
+/**
+ * GPU-animated sunlit golden pollen/dust motes material (zero CPU work per frame).
+ */
+export function createDustMoteMaterial(dustTex: THREE.Texture, pixelRatio: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uMap: { value: dustTex },
+      uPixelRatio: { value: pixelRatio },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec2 aSeed;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      varying float vAlpha;
+
+      void main() {
+        vec3 p = position;
+        float phase = aSeed.x;
+        float spd = aSeed.y;
+        p.x += sin(uTime * 0.35 + phase) * 0.45;
+        p.z += cos(uTime * 0.28 + phase * 1.3) * 0.42;
+        p.y = 0.55 + mod(p.y + uTime * spd * 0.28, 6.0);
+
+        float twinkle = 0.52 + 0.48 * sin(uTime * 1.8 + phase * 2.3);
+        float heightFade = smoothstep(0.55, 1.35, p.y) * (1.0 - smoothstep(5.4, 6.55, p.y));
+        vAlpha = twinkle * heightFade * 0.78;
+
+        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = clamp((19.0 * uPixelRatio) / max(-mvPos.z, 1.0), 1.5, 22.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      varying float vAlpha;
+
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        if (tex.a < 0.02) discard;
+        gl_FragColor = vec4(tex.rgb * vec3(1.0, 0.91, 0.72), tex.a * vAlpha);
+      }
+    `,
+  });
+}
+
+export interface CachedTreeAssets {
+  barkTex: PBRTextureSet;
+  groundTex: PBRTextureSet;
+  rockTex: { albedo: THREE.CanvasTexture; normal: THREE.DataTexture };
+  leafSprigTex: THREE.CanvasTexture;
+  fernTex: THREE.CanvasTexture;
+  shadowTex: THREE.CanvasTexture;
+  dustTex: THREE.CanvasTexture;
+  leafCardGeo: THREE.BufferGeometry;
+  grassGeo: THREE.BufferGeometry;
+}
+
+let cachedTreeAssets: CachedTreeAssets | null = null;
+
+function yieldToBrowser(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 16);
+  });
+}
+
+export async function preloadTreeAssets(
+  maxAnisotropy: number,
+  onProgress: (percent: number, label: string) => void,
+  isCancelled: () => boolean,
+): Promise<CachedTreeAssets | null> {
+  if (cachedTreeAssets) {
+    onProgress(76, 'Preparing cached scene...');
+    return cachedTreeAssets;
+  }
+
+  onProgress(10, 'Downloading bark textures...');
+  await yieldToBrowser();
+  if (isCancelled()) return null;
+  const barkTex = createBarkPBRTextures(maxAnisotropy);
+
+  onProgress(24, 'Preparing meadow terrain...');
+  await yieldToBrowser();
+  if (isCancelled()) return null;
+  const groundTex = createGroundPBRTextures(maxAnisotropy);
+
+  onProgress(38, 'Painting botanical leaves...');
+  await yieldToBrowser();
+  if (isCancelled()) return null;
+  const leafSprigTex = createLeafSprigTexture(maxAnisotropy);
+
+  onProgress(50, 'Building woodland foliage...');
+  await yieldToBrowser();
+  if (isCancelled()) return null;
+  const fernTex = createFernFrondTexture(maxAnisotropy);
+  const rockTex = createRockTextures(maxAnisotropy);
+
+  onProgress(64, 'Generating light & shadows...');
+  await yieldToBrowser();
+  if (isCancelled()) return null;
+  const shadowTex = createContactShadowTexture();
+  const dustTex = createDustMoteTexture();
+
+  onProgress(74, 'Sculpting tree meshes...');
+  await yieldToBrowser();
+  if (isCancelled()) return null;
+  const leafCardGeo = createLeafCardGeometry();
+  const grassGeo = createGrassTuftGeometry();
+
+  cachedTreeAssets = {
+    barkTex,
+    groundTex,
+    rockTex,
+    leafSprigTex,
+    fernTex,
+    shadowTex,
+    dustTex,
+    leafCardGeo,
+    grassGeo,
+  };
+  return cachedTreeAssets;
+}
+

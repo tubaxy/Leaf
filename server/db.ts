@@ -73,7 +73,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 12,
     cooldownSeconds: 15,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || 'int-1234',
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || null,
     sortOrder: 1,
     isActive: true,
   },
@@ -87,7 +87,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 8,
     cooldownSeconds: 20,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || 'int-1234',
+    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID_2 || process.env.ADSGRAM_BLOCK_ID || null,
     sortOrder: 2,
     isActive: true,
   },
@@ -204,12 +204,18 @@ function loadLocalDb(): LocalDbSchema {
       }
       return t;
     });
+    const cleanReferrals = (Array.isArray(parsed.referrals) ? parsed.referrals : []).filter(
+      (r) => !String(r.referredUserId || '').startsWith('seed-ref-'),
+    );
+    const cleanWithdrawals = (Array.isArray(parsed.withdrawals) ? parsed.withdrawals : []).filter(
+      (w) => w.accountNumber !== '017****4821',
+    );
     return {
       users: Array.isArray(parsed.users) ? parsed.users : [],
       tasks: sanitizedTasks,
       completions: Array.isArray(parsed.completions) ? parsed.completions : [],
-      referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
-      withdrawals: Array.isArray(parsed.withdrawals) ? parsed.withdrawals : [],
+      referrals: cleanReferrals,
+      withdrawals: cleanWithdrawals,
     };
   } catch {
     return {
@@ -247,11 +253,11 @@ function mapSupabaseUser(row: Record<string, unknown>): UserProfile {
     tasksCompleted: Number(row.tasks_completed ?? 0),
     referralCount: Number(row.referral_count ?? 0),
     referralEarningsBdt: Number(row.referral_earnings_bdt ?? 0),
-    leafStreak: Number(row.leaf_streak ?? 1),
-    treeStage: Number(row.tree_stage ?? 2),
-    treeWater: Number(row.tree_water ?? 68),
-    treeSunlight: Number(row.tree_sunlight ?? 82),
-    treeXp: Number(row.tree_xp ?? 140),
+    leafStreak: Number(row.leaf_streak ?? 0),
+    treeStage: Number(row.tree_stage ?? 1),
+    treeWater: Number(row.tree_water ?? 0),
+    treeSunlight: Number(row.tree_sunlight ?? 0),
+    treeXp: Number(row.tree_xp ?? 0),
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -265,8 +271,9 @@ export interface TelegramIdentityInput {
 }
 
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
-  const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'LeafTaruBot').replace(/^@/, '');
-  const adsgramBlockId = process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || 'int-1234';
+  const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
+  const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '').trim();
+  const adsgramBlockId2 = (process.env.ADSGRAM_BLOCK_ID_2 || adsgramBlockId).trim();
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
@@ -350,7 +357,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       completedToday: counts.get(String(t.id)) || 0,
       cooldownSeconds: Number(t.cooldown_seconds || 0),
       actionUrl: t.action_url ? String(t.action_url) : null,
-      adsgramBlockId: t.adsgram_block_id ? String(t.adsgram_block_id) : adsgramBlockId,
+      adsgramBlockId: t.adsgram_block_id
+        ? String(t.adsgram_block_id)
+        : String(t.id) === 'adsgram-reward-2'
+          ? adsgramBlockId2
+          : adsgramBlockId,
     }));
 
     const referrals: ReferralEntry[] = (refRows || []).map((r) => {
@@ -386,79 +397,33 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     };
   }
 
-  // Local persistent JSON store for immediate preview before VPS Supabase keys are set
+  // Local persistent JSON store fallback (zero mock/sample data)
   const db = loadLocalDb();
   let user = db.users.find((u) => u.telegramId === input.telegramId);
   if (!user) {
     user = {
       id: crypto.randomUUID(),
       telegramId: input.telegramId,
-      username: input.username || 'leaf_member',
-      firstName: input.firstName || 'Tanvir',
-      lastName: input.lastName || 'Hasan',
+      username: input.username || `user_${input.telegramId}`,
+      firstName: input.firstName || 'Member',
+      lastName: input.lastName || '',
       referralCode: makeReferralCode(input.telegramId),
       referredBy: null,
-      balanceBdt: 68.5,
-      totalEarnedBdt: 118.5,
-      totalWithdrawnBdt: 50.0,
-      adsWatched: 14,
-      tasksCompleted: 19,
-      referralCount: 3,
-      referralEarningsBdt: 30.0,
-      leafStreak: 5,
-      treeStage: 2,
-      treeWater: 70,
-      treeSunlight: 84,
-      treeXp: 210,
+      balanceBdt: 0,
+      totalEarnedBdt: 0,
+      totalWithdrawnBdt: 0,
+      adsWatched: 0,
+      tasksCompleted: 0,
+      referralCount: 0,
+      referralEarningsBdt: 0,
+      leafStreak: 0,
+      treeStage: 1,
+      treeWater: 0,
+      treeSunlight: 0,
+      treeXp: 0,
       createdAt: new Date().toISOString(),
     };
     db.users.push(user);
-
-    // Pre-populate realistic starter entries for the initial local account so history views feel alive
-    const seedRefs: LocalDbReferral[] = [
-      {
-        id: crypto.randomUUID(),
-        referrerId: user.id,
-        referredUserId: 'seed-ref-1',
-        referredName: 'Nadia Islam',
-        referredUsername: 'nadia_i',
-        bonusBdt: 10,
-        status: 'credited',
-        createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-      },
-      {
-        id: crypto.randomUUID(),
-        referrerId: user.id,
-        referredUserId: 'seed-ref-2',
-        referredName: 'Rafi Ahmed',
-        referredUsername: 'rafi_bd',
-        bonusBdt: 10,
-        status: 'credited',
-        createdAt: new Date(Date.now() - 86400000 * 4).toISOString(),
-      },
-      {
-        id: crypto.randomUUID(),
-        referrerId: user.id,
-        referredUserId: 'seed-ref-3',
-        referredName: 'Sadia Rahman',
-        referredUsername: 'sadia_r',
-        bonusBdt: 10,
-        status: 'credited',
-        createdAt: new Date(Date.now() - 86400000 * 6).toISOString(),
-      },
-    ];
-    db.referrals.push(...seedRefs);
-
-    db.withdrawals.push({
-      id: crypto.randomUUID(),
-      userId: user.id,
-      method: 'bkash',
-      amountBdt: 50,
-      receiveLabel: '৳50.00',
-      accountNumber: '017****4821',
-      status: 'paid',
-      createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    });
 
     if (input.referralCode) {
       const referrer = db.users.find(
@@ -508,7 +473,8 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       completedToday: counts.get(t.id) || 0,
       cooldownSeconds: t.cooldownSeconds,
       actionUrl: t.actionUrl,
-      adsgramBlockId: t.adsgramBlockId || adsgramBlockId,
+      adsgramBlockId:
+        t.adsgramBlockId || (t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId),
     }));
 
   const referrals: ReferralEntry[] = db.referrals
