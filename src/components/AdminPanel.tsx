@@ -1,0 +1,982 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Ban,
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogOut,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Tv,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  WITHDRAW_METHODS,
+  type AdminOverviewPayload,
+  type AdminUserRow,
+  type WithdrawMethodId,
+} from '../../shared/types.ts';
+import { getTelegramInitData, initTelegramWebApp, triggerHaptic } from '../lib/telegram.ts';
+import { LeafLogo } from './LeafLogo.tsx';
+import { AmbientLeafBackdrop } from './LeafCardEffects.tsx';
+
+type AdminTab = 'users' | 'withdrawals';
+
+interface SessionResponse {
+  authenticated: boolean;
+  mode: 'telegram' | 'password' | null;
+  telegramId: number | null;
+  passwordConfigured: boolean;
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getMethodConfig(id: WithdrawMethodId) {
+  return WITHDRAW_METHODS.find((m) => m.id === id);
+}
+
+export default function AdminPanel() {
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authMode, setAuthMode] = useState<'telegram' | 'password' | null>(null);
+  const [passwordConfigured, setPasswordConfigured] = useState(true);
+
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<AdminTab>('users');
+  const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [activeSearch, setActiveSearch] = useState('');
+
+  const [balanceTargetId, setBalanceTargetId] = useState<string | null>(null);
+  const [balanceAmount, setBalanceAmount] = useState('');
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+
+  const showToast = useCallback((kind: 'success' | 'error', text: string) => {
+    setToast({ kind, text });
+    window.setTimeout(() => {
+      setToast((curr) => (curr?.text === text ? null : curr));
+    }, 3200);
+  }, []);
+
+  const buildHeaders = useCallback(
+    (includeJson = false, tokenOverride?: string | null): Record<string, string> => {
+      const headers: Record<string, string> = {
+        'X-Requested-With': 'LeafAdmin',
+      };
+      if (includeJson) headers['Content-Type'] = 'application/json';
+      const initData = getTelegramInitData();
+      if (initData) headers['x-telegram-init-data'] = initData;
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
+      if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+      return headers;
+    },
+    [authToken],
+  );
+
+  const loadOverview = useCallback(
+    async (query = activeSearch, tokenOverride?: string | null) => {
+      setLoadingOverview(true);
+      try {
+        const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+        const res = await fetch(`/api/admin/overview${qs}`, {
+          credentials: 'include',
+          headers: buildHeaders(false, tokenOverride),
+        });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          setAuthMode(null);
+          setAuthToken(null);
+          return;
+        }
+        const json = (await res.json()) as AdminOverviewPayload & { error?: string };
+        if (!res.ok) {
+          showToast('error', json.error || 'Failed to load admin overview.');
+          return;
+        }
+        setOverview(json);
+      } catch {
+        showToast('error', 'Network error while loading dashboard.');
+      } finally {
+        setLoadingOverview(false);
+      }
+    },
+    [activeSearch, buildHeaders, showToast],
+  );
+
+  useEffect(() => {
+    initTelegramWebApp();
+    let cancelled = false;
+
+    const checkSession = async () => {
+      try {
+        const initHeaders: Record<string, string> = { 'X-Requested-With': 'LeafAdmin' };
+        const initData = getTelegramInitData();
+        if (initData) initHeaders['x-telegram-init-data'] = initData;
+
+        const res = await fetch('/api/admin/session', {
+          credentials: 'include',
+          headers: initHeaders,
+        });
+        if (!res.ok) {
+          if (!cancelled) setAuthenticated(false);
+          return;
+        }
+        const data = (await res.json()) as SessionResponse;
+        if (cancelled) return;
+        setAuthenticated(Boolean(data.authenticated));
+        setAuthMode(data.mode);
+        setPasswordConfigured(Boolean(data.passwordConfigured));
+        if (data.authenticated) {
+          setLoadingOverview(true);
+          try {
+            const ovRes = await fetch('/api/admin/overview', {
+              credentials: 'include',
+              headers: initHeaders,
+            });
+            if (!cancelled && ovRes.ok) {
+              const ovJson = (await ovRes.json()) as AdminOverviewPayload;
+              setOverview(ovJson);
+            }
+          } finally {
+            if (!cancelled) setLoadingOverview(false);
+          }
+        }
+      } catch {
+        if (!cancelled) setAuthenticated(false);
+      } finally {
+        if (!cancelled) setSessionLoading(false);
+      }
+    };
+
+    void checkSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!passwordInput.trim()) {
+      setLoginError('Please enter your admin password.');
+      return;
+    }
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true, null),
+        body: JSON.stringify({ password: passwordInput }),
+      });
+      const json = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        setLoginError(json.error || 'Invalid password.');
+        return;
+      }
+      const nextToken = json.token || null;
+      setAuthToken(nextToken);
+      setAuthenticated(true);
+      setAuthMode('password');
+      setPasswordInput('');
+      triggerHaptic('success');
+      await loadOverview('', nextToken);
+    } catch {
+      setLoginError('Network error. Please try again.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(false),
+      });
+    } catch {
+      // ignore network error on logout
+    }
+    setAuthToken(null);
+    setAuthenticated(false);
+    setAuthMode(null);
+    setOverview(null);
+  };
+
+  const handleSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = searchInput.trim().replace(/\D+/g, '');
+    setSearchInput(cleaned);
+    setActiveSearch(cleaned);
+    void loadOverview(cleaned);
+  };
+
+  const handleClearSearch = () => {
+    setSearchInput('');
+    setActiveSearch('');
+    void loadOverview('');
+  };
+
+  const handleAddBalance = async (user: AdminUserRow) => {
+    const amount = Number(balanceAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) {
+      showToast('error', 'Enter a valid amount (৳1 – ৳100,000).');
+      return;
+    }
+    setBusyUserId(user.id);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}/balance`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ amountBdt: amount }),
+      });
+      const json = (await res.json()) as { ok?: boolean; user?: AdminUserRow; error?: string };
+      if (!res.ok || !json.ok || !json.user) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not add balance.');
+        return;
+      }
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              users: prev.users.map((u) => (u.id === json.user!.id ? json.user! : u)),
+            }
+          : prev,
+      );
+      setBalanceTargetId(null);
+      setBalanceAmount('');
+      triggerHaptic('success');
+      showToast('success', `Added ৳${amount.toFixed(2)} to ${user.firstName}`);
+    } catch {
+      showToast('error', 'Network error while updating balance.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleToggleBan = async (user: AdminUserRow) => {
+    const nextBanned = !user.isBanned;
+    setBusyUserId(user.id);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}/ban`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ banned: nextBanned }),
+      });
+      const json = (await res.json()) as { ok?: boolean; user?: AdminUserRow; error?: string };
+      if (!res.ok || !json.ok || !json.user) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not update ban status.');
+        return;
+      }
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              users: prev.users.map((u) => (u.id === json.user!.id ? json.user! : u)),
+            }
+          : prev,
+      );
+      triggerHaptic('success');
+      showToast('success', nextBanned ? `${user.firstName} banned.` : `${user.firstName} unbanned.`);
+    } catch {
+      showToast('error', 'Network error while updating user.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleProcessWithdrawal = async (withdrawalId: string, action: 'paid' | 'rejected') => {
+    setBusyWithdrawalId(withdrawalId);
+    try {
+      const res = await fetch(
+        `/api/admin/withdrawals/${encodeURIComponent(withdrawalId)}/process`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildHeaders(true),
+          body: JSON.stringify({ action }),
+        },
+      );
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not process withdrawal.');
+        return;
+      }
+      triggerHaptic('success');
+      showToast(
+        'success',
+        action === 'paid' ? 'Withdrawal marked as Paid.' : 'Withdrawal rejected & refunded.',
+      );
+      await loadOverview(activeSearch);
+    } catch {
+      showToast('error', 'Network error while processing withdrawal.');
+    } finally {
+      setBusyWithdrawalId(null);
+    }
+  };
+
+  const handleCopyAccount = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedId(id);
+      triggerHaptic('light');
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === id ? null : curr));
+      }, 1800);
+    } catch {
+      showToast('error', 'Could not copy to clipboard.');
+    }
+  };
+
+  if (sessionLoading) {
+    return (
+      <div className="leaf-canvas-bg flex min-h-screen flex-col items-center justify-center p-6 text-center">
+        <div className="leaf-card-soft flex h-18 w-18 items-center justify-center">
+          <LeafLogo size={48} animated />
+        </div>
+        <p className="mt-4 text-sm font-semibold text-[#506C5B]">Checking admin access...</p>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="leaf-canvas-bg relative flex min-h-screen items-center justify-center p-4">
+        <AmbientLeafBackdrop />
+        <div className="leaf-card relative z-10 w-full max-w-md p-6 sm:p-8">
+          <div className="flex flex-col items-center text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#CBE6D0] bg-[#EBF7EE]">
+              <LeafLogo size={42} animated />
+            </div>
+            <h1 className="mt-4 text-xl font-extrabold tracking-tight text-[#0C2316]">
+              Leaf | তারু Admin
+            </h1>
+            <p className="mt-1 text-xs text-[#506C5B]">
+              Sign in with your admin password, or open inside Telegram from an authorized admin account.
+            </p>
+          </div>
+
+          {!passwordConfigured && (
+            <div className="mt-5 rounded-2xl border border-[#F2D9A6] bg-[#FFF8EB] p-3.5 text-left text-xs text-[#92400E]">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div>
+                  <p className="font-bold">Password login not configured</p>
+                  <p className="mt-0.5 leading-relaxed">
+                    Set <span className="font-mono font-semibold">ADMIN_PASSWORD</span> in your
+                    server <span className="font-mono">.env</span> and restart to enable password
+                    access.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleLogin} className="mt-6 space-y-4">
+            <div>
+              <label
+                htmlFor="admin-password"
+                className="mb-1.5 block text-xs font-semibold text-[#0C2316]"
+              >
+                Admin Password
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="Enter admin password"
+                  autoComplete="current-password"
+                  disabled={!passwordConfigured || loginBusy}
+                  className="h-11 w-full rounded-xl border border-[#CBE6D0] bg-white pl-3.5 pr-10 text-sm text-[#0C2316] outline-none transition-colors focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15 disabled:bg-[#F3F8F4] disabled:text-[#7D9485]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#506C5B] hover:text-[#0C2316]"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {loginError && (
+              <div className="flex items-center gap-2 rounded-xl border border-[#F5C6C6] bg-[#FEF2F2] px-3 py-2.5 text-xs font-medium text-[#B91C1C]">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!passwordConfigured || loginBusy}
+              className="leaf-btn-primary flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60"
+            >
+              {loginBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="h-4 w-4" />
+                  Sign In to Admin
+                </>
+              )}
+            </button>
+          </form>
+
+          <div className="mt-5 text-center">
+            <a
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803D] hover:underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Leaf | তারু
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const stats = overview?.stats || {
+    totalUsers: 0,
+    todayUsers: 0,
+    totalAdsWatched: 0,
+    todayAdsWatched: 0,
+    pendingWithdrawalsCount: 0,
+  };
+  const users = overview?.users || [];
+  const pendingWithdrawals = overview?.pendingWithdrawals || [];
+
+  return (
+    <div className="leaf-canvas-bg relative min-h-screen pb-14 text-[#0C2316]">
+      <AmbientLeafBackdrop />
+
+      {/* Header */}
+      <header className="sticky top-0 z-30 border-b border-[#D2E8D6] bg-[#F4FAF5]/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <LeafLogo size={28} animated={false} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-base font-extrabold tracking-tight text-[#0C2316]">
+                  Leaf | তারু
+                </span>
+                <span className="rounded-md bg-[#E6F6EA] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#15803D]">
+                  Admin
+                </span>
+              </div>
+              <p className="truncate text-[11px] text-[#506C5B]">
+                {authMode === 'telegram' ? 'Verified Telegram Admin' : 'Password Session'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadOverview(activeSearch)}
+              disabled={loadingOverview}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#CBE6D0] bg-white text-[#15803D] transition-colors hover:bg-[#ECF8EE] disabled:opacity-50"
+              aria-label="Refresh dashboard"
+            >
+              <RefreshCw className={`h-4 w-4 ${loadingOverview ? 'animate-spin' : ''}`} />
+            </button>
+            <a
+              href="/"
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-3 text-xs font-semibold text-[#0C2316] transition-colors hover:bg-[#ECF8EE]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#15803D]" />
+              <span className="hidden sm:inline">App</span>
+            </a>
+            {authMode === 'password' && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-[#F2CCCC] bg-[#FFF5F5] px-3 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE8E8]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="relative z-10 mx-auto max-w-5xl space-y-5 px-4 pt-5 sm:px-6">
+        {/* 4 KPI Cards */}
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+          <div className="leaf-balance-surface p-4">
+            <div className="flex items-center justify-between text-[#506C5B]">
+              <span className="text-xs font-semibold">Total Users</span>
+              <Users className="h-4 w-4 text-[#15803D]" />
+            </div>
+            <p className="tabular-nums mt-2 text-2xl font-extrabold text-[#0C2316]">
+              {stats.totalUsers.toLocaleString()}
+            </p>
+          </div>
+
+          <div className="leaf-card-soft p-4">
+            <div className="flex items-center justify-between text-[#506C5B]">
+              <span className="text-xs font-semibold">Today Users</span>
+              <Users className="h-4 w-4 text-[#059669]" />
+            </div>
+            <p className="tabular-nums mt-2 text-2xl font-extrabold text-[#15803D]">
+              +{stats.todayUsers.toLocaleString()}
+            </p>
+          </div>
+
+          <div className="leaf-balance-surface p-4">
+            <div className="flex items-center justify-between text-[#506C5B]">
+              <span className="text-xs font-semibold">Total Ads Watched</span>
+              <Tv className="h-4 w-4 text-[#0F766E]" />
+            </div>
+            <p className="tabular-nums mt-2 text-2xl font-extrabold text-[#0C2316]">
+              {stats.totalAdsWatched.toLocaleString()}
+            </p>
+          </div>
+
+          <div className="leaf-card-soft p-4">
+            <div className="flex items-center justify-between text-[#506C5B]">
+              <span className="text-xs font-semibold">Today Ads Watched</span>
+              <Tv className="h-4 w-4 text-[#059669]" />
+            </div>
+            <p className="tabular-nums mt-2 text-2xl font-extrabold text-[#0F766E]">
+              +{stats.todayAdsWatched.toLocaleString()}
+            </p>
+          </div>
+        </section>
+
+        {/* Tab Switcher */}
+        <section className="flex items-center gap-2 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5">
+          <button
+            type="button"
+            onClick={() => setTab('users')}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+              tab === 'users'
+                ? 'leaf-tint-emerald text-white'
+                : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            Users ({users.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('withdrawals')}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+              tab === 'withdrawals'
+                ? 'leaf-tint-emerald text-white'
+                : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
+            }`}
+          >
+            <Wallet className="h-4 w-4" />
+            <span>Withdrawals</span>
+            <span
+              className={`tabular-nums rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                tab === 'withdrawals'
+                  ? 'bg-white/20 text-white'
+                  : stats.pendingWithdrawalsCount > 0
+                    ? 'bg-[#FEF3C7] text-[#B45309]'
+                    : 'bg-[#EFF7F1] text-[#506C5B]'
+              }`}
+            >
+              {stats.pendingWithdrawalsCount}
+            </span>
+          </button>
+        </section>
+
+        {/* Users Management Tab */}
+        {tab === 'users' && (
+          <section className="space-y-4">
+            <form onSubmit={handleSearchSubmit} className="leaf-card-soft flex items-center gap-2 p-3">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#506C5B]" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search by Telegram User ID (e.g. 7760352532)"
+                  className="h-10 w-full rounded-xl border border-[#D2E8D6] bg-white pl-9 pr-8 text-sm text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#506C5B] hover:text-[#0C2316]"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                className="leaf-btn-primary h-10 shrink-0 rounded-xl px-4 text-xs font-bold"
+              >
+                Search
+              </button>
+            </form>
+
+            {activeSearch && (
+              <div className="flex items-center justify-between px-1 text-xs text-[#506C5B]">
+                <span>
+                  Showing results for TG ID:{' '}
+                  <strong className="font-mono text-[#0C2316]">{activeSearch}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  className="font-semibold text-[#15803D] hover:underline"
+                >
+                  Show all
+                </button>
+              </div>
+            )}
+
+            {loadingOverview && !overview ? (
+              <div className="leaf-card-soft flex items-center justify-center gap-2 p-10 text-sm text-[#506C5B]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#15803D]" />
+                Loading users...
+              </div>
+            ) : users.length === 0 ? (
+              <div className="leaf-card-soft p-10 text-center">
+                <Users className="mx-auto h-8 w-8 text-[#96B8A0]" />
+                <p className="mt-2 text-sm font-bold text-[#0C2316]">No users found</p>
+                <p className="mt-1 text-xs text-[#506C5B]">
+                  {activeSearch
+                    ? 'Check the Telegram User ID and try again.'
+                    : 'Registered members will appear here.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {users.map((user) => {
+                  const isBusy = busyUserId === user.id;
+                  const isAdding = balanceTargetId === user.id;
+
+                  return (
+                    <div key={user.id} className="leaf-card p-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-extrabold text-[#0C2316]">
+                              {`${user.firstName} ${user.lastName}`.trim() || 'Member'}
+                            </h3>
+                            {user.username && (
+                              <span className="text-xs font-medium text-[#506C5B]">
+                                @{user.username}
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                user.isBanned
+                                  ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                  : 'bg-[#E6F6EA] text-[#15803D]'
+                              }`}
+                            >
+                              {user.isBanned ? 'Banned' : 'Active'}
+                            </span>
+                          </div>
+                          <p className="mt-1 font-mono text-xs text-[#506C5B]">
+                            TG ID: <span className="font-semibold text-[#0C2316]">{user.telegramId}</span>
+                          </p>
+
+                          <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                            <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                                Balance
+                              </span>
+                              <span className="tabular-nums font-extrabold text-[#15803D]">
+                                ৳{user.balanceBdt.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                                Earned
+                              </span>
+                              <span className="tabular-nums font-bold text-[#0C2316]">
+                                ৳{user.totalEarnedBdt.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                                Ads
+                              </span>
+                              <span className="tabular-nums font-bold text-[#0C2316]">
+                                {user.adsWatched}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                                Refs
+                              </span>
+                              <span className="tabular-nums font-bold text-[#0C2316]">
+                                {user.referralCount}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              if (isAdding) {
+                                setBalanceTargetId(null);
+                                setBalanceAmount('');
+                              } else {
+                                setBalanceTargetId(user.id);
+                                setBalanceAmount('');
+                              }
+                            }}
+                            className="flex h-9 items-center gap-1.5 rounded-xl border border-[#BFE3C6] bg-[#EBF7EE] px-3 text-xs font-bold text-[#15803D] transition-colors hover:bg-[#DCF1E1] disabled:opacity-60"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add Balance
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleBan(user)}
+                            className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors disabled:opacity-60 ${
+                              user.isBanned
+                                ? 'border-[#BFE3C6] bg-white text-[#15803D] hover:bg-[#ECF8EE]'
+                                : 'border-[#F3CCCC] bg-[#FFF5F5] text-[#B91C1C] hover:bg-[#FEE8E8]'
+                            }`}
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                            {user.isBanned ? 'Unban' : 'Ban'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isAdding && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#DFEFE2] pt-3">
+                          <input
+                            type="number"
+                            min="1"
+                            max="100000"
+                            step="0.01"
+                            value={balanceAmount}
+                            onChange={(e) => setBalanceAmount(e.target.value)}
+                            placeholder="Amount in ৳ (e.g. 50)"
+                            className="h-9 flex-1 min-w-[150px] rounded-xl border border-[#CBE6D0] bg-white px-3 text-xs font-semibold text-[#0C2316] outline-none focus:border-[#15803D]"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleAddBalance(user)}
+                            className="leaf-btn-primary flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5" />
+                            )}
+                            Credit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBalanceTargetId(null);
+                              setBalanceAmount('');
+                            }}
+                            className="h-9 rounded-xl border border-[#D2E8D6] bg-white px-3 text-xs font-semibold text-[#506C5B]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Withdrawals Tab (PENDING ONLY) */}
+        {tab === 'withdrawals' && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-1 text-xs text-[#506C5B]">
+              <span>Showing pending withdrawal requests only.</span>
+              <span className="tabular-nums font-bold text-[#0C2316]">
+                {pendingWithdrawals.length} pending
+              </span>
+            </div>
+
+            {pendingWithdrawals.length === 0 ? (
+              <div className="leaf-card-soft p-10 text-center">
+                <CheckCircle2 className="mx-auto h-9 w-9 text-[#15803D]" />
+                <p className="mt-2 text-sm font-bold text-[#0C2316]">No pending withdrawals</p>
+                <p className="mt-1 text-xs text-[#506C5B]">
+                  All withdrawal requests have been reviewed.
+                </p>
+              </div>
+            ) : (
+              pendingWithdrawals.map((w) => {
+                const method = getMethodConfig(w.method);
+                const isBusy = busyWithdrawalId === w.id;
+
+                return (
+                  <div key={w.id} className="leaf-card p-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="rounded-lg px-2 py-0.5 text-[11px] font-extrabold"
+                            style={{
+                              backgroundColor: method?.softBg || '#E6F6EA',
+                              color: method?.accentColor || '#15803D',
+                            }}
+                          >
+                            {method?.name || w.method}
+                          </span>
+                          <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold uppercase text-[#B45309]">
+                            Pending
+                          </span>
+                          <span className="text-[11px] text-[#506C5B]">
+                            {formatDateTime(w.createdAt)}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <span className="tabular-nums text-xl font-extrabold text-[#0C2316]">
+                            ৳{w.amountBdt.toFixed(2)}
+                          </span>
+                          <span className="text-xs font-bold text-[#15803D]">
+                            → {w.receiveLabel}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-[#506C5B]">
+                          <strong className="text-[#0C2316]">{w.userName}</strong>
+                          {w.userUsername ? ` (@${w.userUsername})` : ''} · TG ID:{' '}
+                          <span className="font-mono font-semibold text-[#0C2316]">
+                            {w.telegramId}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-3 py-2">
+                          <span className="min-w-0 flex-1 truncate font-mono text-xs font-bold text-[#0C2316]">
+                            {w.accountNumber}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyAccount(w.id, w.accountNumber)}
+                            className="flex shrink-0 items-center gap-1 rounded-lg border border-[#CBE6D0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15803D] hover:bg-[#ECF8EE]"
+                          >
+                            {copiedId === w.id ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                Copy
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleProcessWithdrawal(w.id, 'paid')}
+                          className="leaf-btn-primary flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          Mark Paid
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleProcessWithdrawal(w.id, 'rejected')}
+                          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#F3CCCC] bg-[#FFF5F5] px-4 text-xs font-bold text-[#B91C1C] transition-colors hover:bg-[#FEE8E8] disabled:opacity-60"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject & Refund
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+        )}
+      </main>
+
+      {/* Toast */}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
+          <div
+            className={`flex max-w-md items-center gap-2 rounded-2xl border px-4 py-3 text-xs font-bold shadow-lg ${
+              toast.kind === 'success'
+                ? 'border-[#BFE3C6] bg-[#0C3B24] text-white'
+                : 'border-[#F5C6C6] bg-[#991B1B] text-white'
+            }`}
+          >
+            {toast.kind === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#6EE7B7]" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0 text-[#FCA5A5]" />
+            )}
+            <span className="break-words">{toast.text}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

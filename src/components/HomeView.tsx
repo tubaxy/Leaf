@@ -15,8 +15,8 @@ import {
   type TaskItem,
   type UserProfile,
 } from '../../shared/types.ts';
-import { LeafLogo } from './LeafLogo.tsx';
 import { LeafWatermark } from './LeafCardEffects.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 
 interface HomeViewProps {
   user: UserProfile;
@@ -63,19 +63,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <LeafWatermark className="-right-10 -bottom-12 h-36 w-36 rotate-[-12deg]" opacity={0.065} />
 
         <div className="relative z-10 flex flex-col items-center">
-          {/* Glowing Emerald Ringed Avatar */}
           <button
             type="button"
             onClick={() => onNavigate('profile')}
-            className="relative flex h-[86px] w-[86px] items-center justify-center rounded-full bg-gradient-to-tr from-[#15803D] via-[#10B981] to-[#6EE7B7] p-[3px] shadow-[0_12px_28px_-10px_rgba(16,185,129,0.55)] transition-transform active:scale-95"
+            className="transition-transform active:scale-95"
             aria-label="Open Profile"
           >
-            <div className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-b from-[#FFFFFF] to-[#EDF9F0]">
-              <LeafLogo size={42} animated />
-            </div>
-            <span className="absolute -bottom-2 flex h-6 min-w-[24px] items-center justify-center rounded-full bg-gradient-to-r from-[#0F3D24] to-[#15803D] px-2 text-[10px] font-bold text-white ring-2 ring-white tabular-nums">
-              {user.leafStreak}d
-            </span>
+            <UserAvatar
+              avatarUrl={user.avatarUrl}
+              firstName={user.firstName}
+              streak={user.leafStreak}
+              size="lg"
+              animated
+            />
           </button>
 
           <h1 className="mt-4 text-xl font-extrabold tracking-tight text-[#0C2316]">

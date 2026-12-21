@@ -109,7 +109,13 @@ export default function App() {
 
       if (task.category === 'adsgram') {
         const blockId = task.adsgramBlockId || data?.adsgramBlockId || '';
-        const sdkResult = await tryShowAdsgramSdk(blockId);
+        setBusyTaskId(task.id);
+        let sdkResult: Awaited<ReturnType<typeof tryShowAdsgramSdk>>;
+        try {
+          sdkResult = await tryShowAdsgramSdk(blockId);
+        } finally {
+          setBusyTaskId(null);
+        }
         if (!sdkResult.usedSdk) {
           triggerHaptic('error');
           if (sdkResult.reason === 'unconfigured') {
@@ -263,6 +269,12 @@ export default function App() {
 
       {/* Main Content */}
       <main className={isTreeView ? 'relative z-10' : 'relative z-10 mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:py-7'}>
+        {!isTreeView && data.user.isBanned && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#F5C6C6] bg-[#FEF2F2] p-3.5 text-xs font-semibold text-[#B91C1C]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Your account has been suspended. Task rewards and withdrawals are disabled.</span>
+          </div>
+        )}
         {activeTab === 'home' && (
           <HomeView
             user={data.user}
@@ -279,6 +291,7 @@ export default function App() {
           <TasksView
             tasks={data.tasks}
             busyTaskId={busyTaskId}
+            leafStreak={data.user.leafStreak}
             adsgramTaskBlockId={data.adsgramTaskBlockId}
             onStartTask={handleStartTask}
             onSponsoredTaskReward={() => {

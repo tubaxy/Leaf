@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, CheckCircle2, Clock, Wallet } from 'lucide-react';
 import {
+  MIN_WITHDRAW_BDT,
+  STAR_RATE_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
   type UserProfile,
@@ -16,7 +18,7 @@ interface WithdrawViewProps {
   onWithdraw: (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => Promise<void>;
 }
 
-const PRESET_AMOUNTS = [50, 100, 200, 500];
+const PRESET_AMOUNTS = [250, 500, 1000, 2000];
 
 export const WithdrawView: React.FC<WithdrawViewProps> = ({
   user,
@@ -25,7 +27,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
   onWithdraw,
 }) => {
   const [selectedId, setSelectedId] = useState<WithdrawMethodId>('bkash');
-  const [amountInput, setAmountInput] = useState('50');
+  const [amountInput, setAmountInput] = useState(String(MIN_WITHDRAW_BDT));
   const [accountNumber, setAccountNumber] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -179,9 +181,25 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
         </div>
 
         {/* Live Conversion */}
-        <div className="relative z-10 flex items-center justify-between rounded-xl border border-[#CBE4D0] bg-gradient-to-r from-[#F4FBF5] to-[#E6F6EA] px-4 py-3">
-          <span className="text-xs font-medium text-[#506C5B]">You will receive ({method.nameBn})</span>
-          <span className="text-sm font-extrabold text-[#15803D] tabular-nums">{receivePreview}</span>
+        <div className="relative z-10 space-y-1.5 rounded-xl border border-[#CBE4D0] bg-gradient-to-r from-[#F4FBF5] to-[#E6F6EA] px-4 py-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[#506C5B]">
+              You will receive ({method.nameBn})
+            </span>
+            <span className="text-sm font-extrabold text-[#15803D] tabular-nums">
+              {receivePreview}
+            </span>
+          </div>
+          {method.id === 'telegram_stars' && (
+            <div className="flex items-center justify-between border-t border-[#D2E8D6] pt-1.5 text-[11px] font-medium text-[#0369A1] tabular-nums">
+              <span>দাম: প্রতি ১ Star = ৳{STAR_RATE_BDT.toFixed(2)}</span>
+              <span>
+                ৳{numericAmount > 0 ? numericAmount : MIN_WITHDRAW_BDT} ={' '}
+                {Math.floor((numericAmount > 0 ? numericAmount : MIN_WITHDRAW_BDT) / STAR_RATE_BDT)}{' '}
+                ★
+              </span>
+            </div>
+          )}
         </div>
 
         {localError && (

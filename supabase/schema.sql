@@ -148,6 +148,11 @@ begin
       tree_xp = v_new_xp,
       tree_stage = v_new_stage,
       tree_sunlight = least(100, tree_sunlight + 8),
+      leaf_streak = case
+        when v_task.category = 'daily' and last_checkin_date = current_date - 1 then leaf_streak + 1
+        when v_task.category = 'daily' and last_checkin_date is distinct from current_date then 1
+        else leaf_streak
+      end,
       last_checkin_date = case when v_task.category = 'daily' then current_date else last_checkin_date end,
       updated_at = now()
   where id = p_user_id
@@ -258,18 +263,22 @@ $$;
 -- =====================================================================
 -- Seed initial tasks
 -- =====================================================================
--- Deactivate legacy sample channel/social tasks if present
-update public.tasks
-set is_active = false
-where id in ('join-official-channel', 'join-community-group', 'follow-social-page');
+-- Remove legacy sample tasks and duplicate second video ad task
+delete from public.tasks
+where id in ('adsgram-reward-2', 'join-official-channel', 'join-community-group', 'follow-social-page');
 
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
-  ('adsgram-reward-1', 'Watch Short Video', 'ভিডিও অ্যাড দেখুন', 'Watch a short sponsored video to claim instant Taka.', 'adsgram', 1.50, 12, 15, null, '66932', 1),
-  ('adsgram-reward-2', 'Bonus Reward Ad', 'বোনাস রিওয়ার্ড অ্যাড', 'View a quick sponsored reward ad and earn extra Taka.', 'adsgram', 2.00, 8, 20, null, '66932', 2),
-  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তারু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 3),
-  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 4)
+  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 100, 15, null, '66932', 1),
+  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তারু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 2),
+  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 3)
 on conflict (id) do update set
+  title = excluded.title,
+  title_bn = excluded.title_bn,
+  description = excluded.description,
+  reward_bdt = excluded.reward_bdt,
+  daily_limit = excluded.daily_limit,
+  cooldown_seconds = excluded.cooldown_seconds,
   adsgram_block_id = excluded.adsgram_block_id,
   sort_order = excluded.sort_order,
   is_active = true;

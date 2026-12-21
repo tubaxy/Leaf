@@ -6,6 +6,10 @@ import {
   REFERRAL_BONUS_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
+  type AdminOverviewPayload,
+  type AdminPendingWithdrawal,
+  type AdminStats,
+  type AdminUserRow,
   type AppBootstrapPayload,
   type ReferralEntry,
   type TaskCategory,
@@ -65,30 +69,16 @@ const DATA_FILE = path.join(DATA_DIR, 'local-db.json');
 const SEED_TASKS: LocalDbTask[] = [
   {
     id: 'adsgram-reward-1',
-    title: 'Watch Short Video',
+    title: 'Watch Reward Video',
     titleBn: 'ভিডিও অ্যাড দেখুন',
-    description: 'Watch a short sponsored video inside Telegram to claim instant Taka.',
+    description: 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.',
     category: 'adsgram',
-    rewardBdt: 1.5,
-    dailyLimit: 12,
+    rewardBdt: 1.0,
+    dailyLimit: 100,
     cooldownSeconds: 15,
     actionUrl: null,
     adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || '66932',
     sortOrder: 1,
-    isActive: true,
-  },
-  {
-    id: 'adsgram-reward-2',
-    title: 'Bonus Reward Ad',
-    titleBn: 'বোনাস রিওয়ার্ড অ্যাড',
-    description: 'View a quick sponsored reward ad and earn extra Taka.',
-    category: 'adsgram',
-    rewardBdt: 2.0,
-    dailyLimit: 8,
-    cooldownSeconds: 20,
-    actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID_2 || process.env.ADSGRAM_BLOCK_ID || '66932',
-    sortOrder: 2,
     isActive: true,
   },
   {
@@ -184,6 +174,7 @@ function loadLocalDb(): LocalDbSchema {
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<LocalDbSchema>;
     const mockTaskIds = new Set([
+      'adsgram-reward-2',
       'join-official-channel',
       'join-community-group',
       'follow-social-page',
@@ -194,6 +185,16 @@ function loadLocalDb(): LocalDbSchema {
       .filter((t) => !mockTaskIds.has(t.id))
       .map((t) => {
         const seed = SEED_TASKS.find((s) => s.id === t.id);
+        if (t.id === 'adsgram-reward-1' && seed) {
+          return {
+            ...t,
+            title: seed.title,
+            titleBn: seed.titleBn,
+            description: seed.description,
+            rewardBdt: 1.0,
+            dailyLimit: 100,
+          };
+        }
         if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
           return { ...t, title: seed.title, titleBn: seed.titleBn, description: seed.description };
         }
@@ -233,12 +234,14 @@ function saveLocalDb(db: LocalDbSchema): void {
 }
 
 function mapSupabaseUser(row: Record<string, unknown>): UserProfile {
+  const rawAvatar = typeof row.avatar_url === 'string' ? row.avatar_url.trim() : '';
   return {
     id: String(row.id),
     telegramId: Number(row.telegram_id),
     username: String(row.username || ''),
     firstName: String(row.first_name || 'Friend'),
     lastName: String(row.last_name || ''),
+    avatarUrl: rawAvatar.startsWith('https://') ? rawAvatar : null,
     referralCode: String(row.referral_code),
     referredBy: row.referred_by ? String(row.referred_by) : null,
     balanceBdt: Number(row.balance_bdt ?? 0),
@@ -253,6 +256,7 @@ function mapSupabaseUser(row: Record<string, unknown>): UserProfile {
     treeWater: Number(row.tree_water ?? 0),
     treeSunlight: Number(row.tree_sunlight ?? 0),
     treeXp: Number(row.tree_xp ?? 0),
+    isBanned: Boolean(row.is_banned),
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -262,6 +266,7 @@ export interface TelegramIdentityInput {
   username?: string;
   firstName?: string;
   lastName?: string;
+  avatarUrl?: string;
   referralCode?: string;
 }
 
@@ -322,6 +327,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           username: input.username || `user_${input.telegramId}`,
           first_name: input.firstName || 'Leaf Earner',
           last_name: input.lastName || '',
+          avatar_url: input.avatarUrl || null,
           referral_code: code,
         })
         .select('*')
@@ -359,6 +365,14 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           }
         }
       }
+    } else if (input.avatarUrl && userRow.avatar_url !== input.avatarUrl) {
+      const { data: updatedAvatar } = await supabase
+        .from('users')
+        .update({ avatar_url: input.avatarUrl, updated_at: new Date().toISOString() })
+        .eq('id', userRow.id)
+        .select('*')
+        .maybeSingle();
+      if (updatedAvatar) userRow = updatedAvatar;
     }
 
     const user = mapSupabaseUser(userRow);
@@ -455,6 +469,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       username: input.username || `user_${input.telegramId}`,
       firstName: input.firstName || 'Member',
       lastName: input.lastName || '',
+      avatarUrl: input.avatarUrl || null,
       referralCode: makeReferralCode(input.telegramId),
       referredBy: null,
       balanceBdt: 0,
@@ -500,6 +515,9 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       }
     }
 
+    saveLocalDb(db);
+  } else if (input.avatarUrl && user.avatarUrl !== input.avatarUrl) {
+    user.avatarUrl = input.avatarUrl;
     saveLocalDb(db);
   }
 
@@ -579,10 +597,11 @@ export async function completeTaskForUser(
     const supabase = getSupabase();
     const { data: userRow } = await supabase
       .from('users')
-      .select('id')
+      .select('id, is_banned')
       .eq('telegram_id', telegramId)
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
+    if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
 
     const { data: result, error } = await supabase.rpc('complete_task_and_credit', {
       p_user_id: userRow.id,
@@ -599,6 +618,7 @@ export async function completeTaskForUser(
   const db = loadLocalDb();
   const user = db.users.find((u) => u.telegramId === telegramId);
   if (!user) return { ok: false, error: 'User not found.' };
+  if (user.isBanned) return { ok: false, error: 'Your account has been suspended.' };
 
   const task = db.tasks.find((t) => t.id === taskId && t.isActive);
   if (!task) return { ok: false, error: 'Task not found.' };
@@ -660,10 +680,11 @@ export async function createWithdrawalForUser(
     const supabase = getSupabase();
     const { data: userRow } = await supabase
       .from('users')
-      .select('id')
+      .select('id, is_banned')
       .eq('telegram_id', telegramId)
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
+    if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
 
     const { data: result, error } = await supabase.rpc('request_withdrawal', {
       p_user_id: userRow.id,
@@ -682,6 +703,7 @@ export async function createWithdrawalForUser(
   const db = loadLocalDb();
   const user = db.users.find((u) => u.telegramId === telegramId);
   if (!user) return { ok: false, error: 'User not found.' };
+  if (user.isBanned) return { ok: false, error: 'Your account has been suspended.' };
 
   if (user.balanceBdt < normalizedAmount) {
     return { ok: false, error: 'Insufficient balance for this withdrawal.' };
@@ -833,4 +855,374 @@ export async function performTreeAction(
   saveLocalDb(db);
   const payload = await ensureUserAndBootstrap({ telegramId });
   return { ok: true, payload };
+}
+
+// =====================================================================
+// Admin Panel Data & Actions
+// =====================================================================
+
+const AD_TASK_IDS = new Set(['adsgram-reward-1', 'adsgram-reward-2', 'sponsored-task-1']);
+
+function mapAdminUserRow(row: Record<string, unknown>): AdminUserRow {
+  return {
+    id: String(row.id),
+    telegramId: Number(row.telegram_id),
+    username: String(row.username || ''),
+    firstName: String(row.first_name || 'Member'),
+    lastName: String(row.last_name || ''),
+    balanceBdt: Number(row.balance_bdt ?? 0),
+    totalEarnedBdt: Number(row.total_earned_bdt ?? 0),
+    totalWithdrawnBdt: Number(row.total_withdrawn_bdt ?? 0),
+    adsWatched: Number(row.ads_watched ?? 0),
+    referralCount: Number(row.referral_count ?? 0),
+    isBanned: Boolean(row.is_banned),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewPayload> {
+  const cleanSearch = searchQuery.trim().replace(/\D+/g, '');
+  const today = todayStr();
+  const todayStartIso = `${today}T00:00:00.000Z`;
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+
+    const [
+      { count: totalUsersCount },
+      { count: todayUsersCount },
+      { data: adsSumRows },
+      { count: todayAdsCount },
+      { data: pendingRows },
+    ] = await Promise.all([
+      supabase.from('users').select('id', { count: 'exact', head: true }),
+      supabase
+        .from('users')
+        .select('id', { count: 'exact', head: true })
+        .gte('created_at', todayStartIso),
+      supabase.from('users').select('ads_watched'),
+      supabase
+        .from('task_completions')
+        .select('id', { count: 'exact', head: true })
+        .eq('completed_date', today)
+        .in('task_id', Array.from(AD_TASK_IDS)),
+      supabase
+        .from('withdrawals')
+        .select(
+          'id, user_id, method, amount_bdt, receive_label, account_number, status, created_at, user:user_id(first_name, last_name, username, telegram_id)',
+        )
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+        .limit(100),
+    ]);
+
+    const totalAdsWatched = (adsSumRows || []).reduce(
+      (sum, row) => sum + Number(row.ads_watched || 0),
+      0,
+    );
+
+    let usersQuery = supabase
+      .from('users')
+      .select(
+        'id, telegram_id, username, first_name, last_name, balance_bdt, total_earned_bdt, total_withdrawn_bdt, ads_watched, referral_count, is_banned, created_at',
+      )
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (cleanSearch) {
+      const exactId = Number(cleanSearch);
+      if (Number.isSafeInteger(exactId) && exactId > 0) {
+        usersQuery = usersQuery.eq('telegram_id', exactId);
+      }
+    }
+
+    const { data: userRows } = await usersQuery;
+
+    const pendingWithdrawals: AdminPendingWithdrawal[] = (pendingRows || []).map((w) => {
+      const u = (w.user || {}) as {
+        first_name?: string;
+        last_name?: string;
+        username?: string;
+        telegram_id?: number;
+      };
+      return {
+        id: String(w.id),
+        userId: String(w.user_id),
+        userName: `${u.first_name || 'Member'} ${u.last_name || ''}`.trim(),
+        userUsername: String(u.username || ''),
+        telegramId: Number(u.telegram_id || 0),
+        method: w.method as WithdrawMethodId,
+        amountBdt: Number(w.amount_bdt),
+        receiveLabel: String(w.receive_label),
+        accountNumber: String(w.account_number),
+        status: 'pending',
+        createdAt: String(w.created_at),
+      };
+    });
+
+    const stats: AdminStats = {
+      totalUsers: totalUsersCount || 0,
+      todayUsers: todayUsersCount || 0,
+      totalAdsWatched,
+      todayAdsWatched: todayAdsCount || 0,
+      pendingWithdrawalsCount: pendingWithdrawals.length,
+    };
+
+    return {
+      stats,
+      users: (userRows || []).map((r) => mapAdminUserRow(r as Record<string, unknown>)),
+      pendingWithdrawals,
+    };
+  }
+
+  // Local fallback store
+  const db = loadLocalDb();
+  const totalUsers = db.users.length;
+  const todayUsers = db.users.filter((u) => u.createdAt.slice(0, 10) === today).length;
+  const totalAdsWatched = db.users.reduce((sum, u) => sum + Number(u.adsWatched || 0), 0);
+  const todayAdsWatched = db.completions.filter(
+    (c) => c.completedDate === today && AD_TASK_IDS.has(c.taskId),
+  ).length;
+
+  const filteredUsers = cleanSearch
+    ? db.users.filter((u) => String(u.telegramId).includes(cleanSearch))
+    : db.users;
+
+  const users: AdminUserRow[] = [...filteredUsers]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100)
+    .map((u) => ({
+      id: u.id,
+      telegramId: u.telegramId,
+      username: u.username,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      balanceBdt: u.balanceBdt,
+      totalEarnedBdt: u.totalEarnedBdt,
+      totalWithdrawnBdt: u.totalWithdrawnBdt,
+      adsWatched: u.adsWatched,
+      referralCount: u.referralCount,
+      isBanned: Boolean(u.isBanned),
+      createdAt: u.createdAt,
+    }));
+
+  const userMap = new Map(db.users.map((u) => [u.id, u]));
+  const pendingWithdrawals: AdminPendingWithdrawal[] = db.withdrawals
+    .filter((w) => w.status === 'pending')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((w) => {
+      const u = userMap.get(w.userId);
+      return {
+        id: w.id,
+        userId: w.userId,
+        userName: u ? `${u.firstName} ${u.lastName}`.trim() : 'Member',
+        userUsername: u?.username || '',
+        telegramId: u?.telegramId || 0,
+        method: w.method,
+        amountBdt: w.amountBdt,
+        receiveLabel: w.receiveLabel,
+        accountNumber: w.accountNumber,
+        status: 'pending',
+        createdAt: w.createdAt,
+      };
+    });
+
+  return {
+    stats: {
+      totalUsers,
+      todayUsers,
+      totalAdsWatched,
+      todayAdsWatched,
+      pendingWithdrawalsCount: pendingWithdrawals.length,
+    },
+    users,
+    pendingWithdrawals,
+  };
+}
+
+export async function adminAddUserBalance(
+  userId: string,
+  amountBdt: number,
+): Promise<{ ok: boolean; error?: string; user?: AdminUserRow }> {
+  const cleanAmount = Number(amountBdt.toFixed(2));
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0 || cleanAmount > 100000) {
+    return { ok: false, error: 'Enter a valid amount between ৳1 and ৳100,000.' };
+  }
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: u } = await supabase
+      .from('users')
+      .select('id, balance_bdt, total_earned_bdt')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!u) return { ok: false, error: 'User not found.' };
+
+    const newBalance = Number((Number(u.balance_bdt) + cleanAmount).toFixed(2));
+    const newEarned = Number((Number(u.total_earned_bdt) + cleanAmount).toFixed(2));
+    const { data: updated, error } = await supabase
+      .from('users')
+      .update({
+        balance_bdt: newBalance,
+        total_earned_bdt: newEarned,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userId)
+      .select(
+        'id, telegram_id, username, first_name, last_name, balance_bdt, total_earned_bdt, total_withdrawn_bdt, ads_watched, referral_count, is_banned, created_at',
+      )
+      .single();
+
+    if (error || !updated) {
+      return { ok: false, error: 'Could not update user balance.' };
+    }
+    return { ok: true, user: mapAdminUserRow(updated as Record<string, unknown>) };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, error: 'User not found.' };
+
+  user.balanceBdt = Number((user.balanceBdt + cleanAmount).toFixed(2));
+  user.totalEarnedBdt = Number((user.totalEarnedBdt + cleanAmount).toFixed(2));
+  saveLocalDb(db);
+
+  return {
+    ok: true,
+    user: {
+      id: user.id,
+      telegramId: user.telegramId,
+      username: user.username,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      balanceBdt: user.balanceBdt,
+      totalEarnedBdt: user.totalEarnedBdt,
+      totalWithdrawnBdt: user.totalWithdrawnBdt,
+      adsWatched: user.adsWatched,
+      referralCount: user.referralCount,
+      isBanned: Boolean(user.isBanned),
+      createdAt: user.createdAt,
+    },
+  };
+}
+
+export async function adminSetUserBan(
+  userId: string,
+  banned: boolean,
+): Promise<{ ok: boolean; error?: string; user?: AdminUserRow }> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: updated, error } = await supabase
+      .from('users')
+      .update({ is_banned: banned, updated_at: new Date().toISOString() })
+      .eq('id', userId)
+      .select(
+        'id, telegram_id, username, first_name, last_name, balance_bdt, total_earned_bdt, total_withdrawn_bdt, ads_watched, referral_count, is_banned, created_at',
+      )
+      .maybeSingle();
+
+    if (error || !updated) {
+      return { ok: false, error: 'Could not update ban status.' };
+    }
+    return { ok: true, user: mapAdminUserRow(updated as Record<string, unknown>) };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, error: 'User not found.' };
+
+  user.isBanned = banned;
+  saveLocalDb(db);
+
+  return {
+    ok: true,
+    user: {
+      id: user.id,
+      telegramId: user.telegramId,
+      username: user.username,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      balanceBdt: user.balanceBdt,
+      totalEarnedBdt: user.totalEarnedBdt,
+      totalWithdrawnBdt: user.totalWithdrawnBdt,
+      adsWatched: user.adsWatched,
+      referralCount: user.referralCount,
+      isBanned: Boolean(user.isBanned),
+      createdAt: user.createdAt,
+    },
+  };
+}
+
+export async function adminProcessWithdrawal(
+  withdrawalId: string,
+  action: 'paid' | 'rejected',
+): Promise<{ ok: boolean; error?: string }> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: w } = await supabase
+      .from('withdrawals')
+      .select('id, user_id, amount_bdt, status')
+      .eq('id', withdrawalId)
+      .maybeSingle();
+
+    if (!w) return { ok: false, error: 'Withdrawal not found.' };
+    if (w.status !== 'pending') {
+      return { ok: false, error: 'Only pending withdrawals can be processed.' };
+    }
+
+    const { data: updatedRow, error: updErr } = await supabase
+      .from('withdrawals')
+      .update({ status: action, processed_at: new Date().toISOString() })
+      .eq('id', withdrawalId)
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle();
+
+    if (updErr || !updatedRow) {
+      return { ok: false, error: 'Could not update withdrawal status.' };
+    }
+
+    if (action === 'rejected') {
+      const { data: u } = await supabase
+        .from('users')
+        .select('id, balance_bdt, total_withdrawn_bdt')
+        .eq('id', w.user_id)
+        .maybeSingle();
+      if (u) {
+        const refundAmount = Number(w.amount_bdt);
+        await supabase
+          .from('users')
+          .update({
+            balance_bdt: Number((Number(u.balance_bdt) + refundAmount).toFixed(2)),
+            total_withdrawn_bdt: Math.max(
+              0,
+              Number((Number(u.total_withdrawn_bdt) - refundAmount).toFixed(2)),
+            ),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', u.id);
+      }
+    }
+
+    return { ok: true };
+  }
+
+  const db = loadLocalDb();
+  const w = db.withdrawals.find((row) => row.id === withdrawalId);
+  if (!w) return { ok: false, error: 'Withdrawal not found.' };
+  if (w.status !== 'pending') {
+    return { ok: false, error: 'Only pending withdrawals can be processed.' };
+  }
+
+  w.status = action;
+  if (action === 'rejected') {
+    const u = db.users.find((user) => user.id === w.userId);
+    if (u) {
+      u.balanceBdt = Number((u.balanceBdt + w.amountBdt).toFixed(2));
+      u.totalWithdrawnBdt = Math.max(0, Number((u.totalWithdrawnBdt - w.amountBdt).toFixed(2)));
+    }
+  }
+
+  saveLocalDb(db);
+  return { ok: true };
 }

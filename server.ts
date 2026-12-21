@@ -4,10 +4,14 @@ import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
+  adminAddUserBalance,
+  adminProcessWithdrawal,
+  adminSetUserBan,
   applyReferralCodeForUser,
   completeTaskForUser,
   createWithdrawalForUser,
   ensureUserAndBootstrap,
+  getAdminOverview,
   isSupabaseConfigured,
   performTreeAction,
 } from './server/db.ts';
@@ -15,12 +19,148 @@ import type { WithdrawMethodId } from './shared/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const DEFAULT_PREVIEW_TELEGRAM_ID = 0;
+const ADMIN_COOKIE_NAME = 'leaf_admin_session';
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+const DEFAULT_ADMIN_TELEGRAM_IDS = '7760352532,7360769822';
+const adminLoginFailures = new Map<string, { count: number; resetAt: number }>();
+
+function getAdminTelegramIds(): Set<number> {
+  const raw = process.env.ADMIN_TELEGRAM_IDS?.trim() || DEFAULT_ADMIN_TELEGRAM_IDS;
+  const ids = new Set<number>();
+  for (const part of raw.split(',')) {
+    const n = Number(part.trim());
+    if (Number.isSafeInteger(n) && n > 0) ids.add(n);
+  }
+  return ids;
+}
+
+function getAdminSessionSecret(): Buffer {
+  const seed =
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.ADMIN_PASSWORD?.trim() ||
+    process.env.TELEGRAM_BOT_TOKEN?.trim() ||
+    EPHEMERAL_SESSION_SECRET;
+  return crypto.createHash('sha256').update(`leaf-admin:${seed}`).digest();
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function signAdminSessionToken(subject: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ sub: subject, exp: Date.now() + ADMIN_SESSION_TTL_MS }),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getAdminSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSessionToken(token: string): boolean {
+  if (!token || !token.includes('.')) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, providedSig] = parts;
+  if (!payload || !providedSig) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', getAdminSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  if (!timingSafeStringEqual(providedSig, expectedSig)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      exp?: number;
+    };
+    return typeof decoded.exp === 'number' && decoded.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function parseCookies(headerValue: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headerValue) return out;
+  for (const part of headerValue.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function getClientIp(req: Request): string {
+  return String(req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function isAdminLoginRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const entry = adminLoginFailures.get(ip);
+  if (!entry) return false;
+  if (now > entry.resetAt) {
+    adminLoginFailures.delete(ip);
+    return false;
+  }
+  return entry.count >= 10;
+}
+
+function recordAdminLoginFailure(ip: string) {
+  const now = Date.now();
+  if (adminLoginFailures.size > 5000) {
+    for (const [k, v] of adminLoginFailures.entries()) {
+      if (now > v.resetAt) adminLoginFailures.delete(k);
+    }
+  }
+  const existing = adminLoginFailures.get(ip);
+  if (!existing || now > existing.resetAt) {
+    adminLoginFailures.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+  } else {
+    existing.count += 1;
+  }
+}
+
+function clearAdminLoginFailures(ip: string) {
+  adminLoginFailures.delete(ip);
+}
+
+function isSafeEntityId(id: string): boolean {
+  return id.length > 0 && id.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(id);
+}
+
+function isTrustedAdminMutationRequest(req: Request, usedCookieAuth: boolean): boolean {
+  if (!usedCookieAuth) return true;
+  if (req.headers['x-requested-with'] === 'LeafAdmin') return true;
+  const origin = String(req.headers.origin || '');
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host;
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
 
 interface ParsedTelegramUser {
   id: number;
   username?: string;
   first_name?: string;
   last_name?: string;
+  photo_url?: string;
 }
 
 /**
@@ -31,8 +171,9 @@ function verifyAndExtractTelegramInitData(initData: string): {
   user: ParsedTelegramUser | null;
   startParam?: string;
   verified: boolean;
+  cryptographicallyVerified: boolean;
 } {
-  if (!initData) return { user: null, verified: false };
+  if (!initData) return { user: null, verified: false, cryptographicallyVerified: false };
   const params = new URLSearchParams(initData);
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
 
@@ -47,11 +188,12 @@ function verifyAndExtractTelegramInitData(initData: string): {
     const dataCheckString = pairs.join('\n');
     const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
     const computedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+    const validHex = /^[0-9a-f]+$/i.test(hash) && hash.length === computedHash.length;
     verified =
-      hash.length === computedHash.length &&
+      validHex &&
       crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(computedHash, 'hex'));
     if (!verified) {
-      return { user: null, verified: false };
+      return { user: null, verified: false, cryptographicallyVerified: false };
     }
   }
 
@@ -72,6 +214,7 @@ function verifyAndExtractTelegramInitData(initData: string): {
     user,
     startParam: params.get('start_param') || undefined,
     verified: verified || !botToken,
+    cryptographicallyVerified: Boolean(verified && botToken),
   };
 }
 
@@ -83,11 +226,16 @@ function resolveRequestIdentity(req: Request) {
     const refCode = extracted.startParam?.startsWith('ref_')
       ? extracted.startParam.slice(4)
       : extracted.startParam;
+    const safeAvatarUrl =
+      typeof extracted.user.photo_url === 'string' && extracted.user.photo_url.startsWith('https://')
+        ? extracted.user.photo_url.slice(0, 512)
+        : undefined;
     return {
       telegramId: extracted.user.id,
       username: extracted.user.username,
       firstName: extracted.user.first_name,
       lastName: extracted.user.last_name,
+      avatarUrl: safeAvatarUrl,
       referralCode: refCode,
     };
   }
@@ -103,8 +251,86 @@ function resolveRequestIdentity(req: Request) {
   };
 }
 
+function resolveAdminAccess(req: Request): {
+  authorized: boolean;
+  mode: 'telegram' | 'password' | null;
+  telegramId?: number;
+  usedCookie: boolean;
+} {
+  // 1) Check in-memory Bearer session token
+  const authHeader = String(req.headers.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (verifyAdminSessionToken(bearer)) {
+      return { authorized: true, mode: 'password', usedCookie: false };
+    }
+  }
+
+  // 2) Check HttpOnly session cookie
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[ADMIN_COOKIE_NAME];
+  if (cookieToken && verifyAdminSessionToken(cookieToken)) {
+    return { authorized: true, mode: 'password', usedCookie: true };
+  }
+
+  // 3) Check strictly verified Telegram initData against Admin ID allow-list
+  const initData = String(req.headers['x-telegram-init-data'] || '');
+  if (initData) {
+    const extracted = verifyAndExtractTelegramInitData(initData);
+    if (
+      extracted.cryptographicallyVerified &&
+      extracted.user &&
+      getAdminTelegramIds().has(extracted.user.id)
+    ) {
+      return {
+        authorized: true,
+        mode: 'telegram',
+        telegramId: extracted.user.id,
+        usedCookie: false,
+      };
+    }
+  }
+
+  return { authorized: false, mode: null, usedCookie: false };
+}
+
+function setAdminSessionCookie(res: Response, token: string, req: Request) {
+  const isSecure =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production';
+  const maxAge = Math.floor(ADMIN_SESSION_TTL_MS / 1000);
+  const parts = [
+    `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAge}`,
+  ];
+  if (isSecure) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearAdminSessionCookie(res: Response, req: Request) {
+  const isSecure =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production';
+  const parts = [`${ADMIN_COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'Max-Age=0'];
+  if (isSecure) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/bootstrap', async (req: Request, res: Response) => {
@@ -280,6 +506,177 @@ async function startServer() {
     } catch (err) {
       console.error('Bot webhook error:', err);
       res.json({ ok: true });
+    }
+  });
+
+  // =====================================================================
+  // Admin Panel API Routes (/api/admin/*)
+  // =====================================================================
+
+  app.get('/api/admin/session', (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    const passwordConfigured = Boolean(process.env.ADMIN_PASSWORD?.trim());
+    res.json({
+      authenticated: access.authorized,
+      mode: access.mode,
+      telegramId: access.telegramId ?? null,
+      passwordConfigured,
+    });
+  });
+
+  app.post('/api/admin/login', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (isAdminLoginRateLimited(ip)) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many failed attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    const configuredPassword = process.env.ADMIN_PASSWORD?.trim();
+    if (!configuredPassword) {
+      res.status(503).json({
+        ok: false,
+        error: 'ADMIN_PASSWORD is not configured on the server yet.',
+      });
+      return;
+    }
+
+    const providedPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!providedPassword || !timingSafeStringEqual(providedPassword, configuredPassword)) {
+      recordAdminLoginFailure(ip);
+      res.status(401).json({ ok: false, error: 'Incorrect admin password.' });
+      return;
+    }
+
+    clearAdminLoginFailures(ip);
+    const token = signAdminSessionToken('password-admin');
+    setAdminSessionCookie(res, token, req);
+    res.json({ ok: true, token });
+  });
+
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (access.usedCookie && !isTrustedAdminMutationRequest(req, true)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    clearAdminSessionCookie(res, req);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/overview', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ error: 'Admin authentication required.' });
+      return;
+    }
+    try {
+      const rawQ = typeof req.query.q === 'string' ? req.query.q.slice(0, 24) : '';
+      const overview = await getAdminOverview(rawQ);
+      res.json(overview);
+    } catch (err) {
+      console.error('Admin overview error:', err);
+      res.status(500).json({ error: 'Failed to load admin dashboard data.' });
+    }
+  });
+
+  app.post('/api/admin/users/:userId/balance', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    const userId = String(req.params.userId || '').trim();
+    if (!isSafeEntityId(userId)) {
+      res.status(400).json({ ok: false, error: 'Invalid user ID.' });
+      return;
+    }
+    const amountBdt = Number(req.body?.amountBdt);
+    if (!Number.isFinite(amountBdt) || amountBdt <= 0 || amountBdt > 100000) {
+      res.status(400).json({ ok: false, error: 'Enter a valid amount between ৳1 and ৳100,000.' });
+      return;
+    }
+    try {
+      const result = await adminAddUserBalance(userId, amountBdt);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Admin balance error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to update user balance.' });
+    }
+  });
+
+  app.post('/api/admin/users/:userId/ban', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    const userId = String(req.params.userId || '').trim();
+    if (!isSafeEntityId(userId)) {
+      res.status(400).json({ ok: false, error: 'Invalid user ID.' });
+      return;
+    }
+    if (typeof req.body?.banned !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'Invalid ban flag.' });
+      return;
+    }
+    try {
+      const result = await adminSetUserBan(userId, req.body.banned);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Admin ban error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to update ban status.' });
+    }
+  });
+
+  app.post('/api/admin/withdrawals/:id/process', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    const withdrawalId = String(req.params.id || '').trim();
+    if (!isSafeEntityId(withdrawalId)) {
+      res.status(400).json({ ok: false, error: 'Invalid withdrawal ID.' });
+      return;
+    }
+    const action = req.body?.action;
+    if (action !== 'paid' && action !== 'rejected') {
+      res.status(400).json({ ok: false, error: 'Action must be "paid" or "rejected".' });
+      return;
+    }
+    try {
+      const result = await adminProcessWithdrawal(withdrawalId, action);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Admin withdrawal process error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to process withdrawal.' });
     }
   });
 

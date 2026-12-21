@@ -1,5 +1,8 @@
-import {createRoot} from 'react-dom/client';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import AdminPanel from './components/AdminPanel.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const isAdminRoute = window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/');
+
+createRoot(document.getElementById('root')!).render(isAdminRoute ? <AdminPanel /> : <App />);

@@ -16,6 +16,7 @@ export interface UserProfile {
   username: string;
   firstName: string;
   lastName: string;
+  avatarUrl?: string | null;
   referralCode: string;
   referredBy: string | null;
   balanceBdt: number;
@@ -30,6 +31,7 @@ export interface UserProfile {
   treeWater: number; // 0..100
   treeSunlight: number; // 0..100
   treeXp: number;
+  isBanned?: boolean;
   createdAt: string;
 }
 
@@ -92,6 +94,49 @@ export interface AppBootstrapPayload {
   referralJustApplied?: boolean;
 }
 
+export interface AdminStats {
+  totalUsers: number;
+  todayUsers: number;
+  totalAdsWatched: number;
+  todayAdsWatched: number;
+  pendingWithdrawalsCount: number;
+}
+
+export interface AdminUserRow {
+  id: string;
+  telegramId: number;
+  username: string;
+  firstName: string;
+  lastName: string;
+  balanceBdt: number;
+  totalEarnedBdt: number;
+  totalWithdrawnBdt: number;
+  adsWatched: number;
+  referralCount: number;
+  isBanned: boolean;
+  createdAt: string;
+}
+
+export interface AdminPendingWithdrawal {
+  id: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  telegramId: number;
+  method: WithdrawMethodId;
+  amountBdt: number;
+  receiveLabel: string;
+  accountNumber: string;
+  status: 'pending';
+  createdAt: string;
+}
+
+export interface AdminOverviewPayload {
+  stats: AdminStats;
+  users: AdminUserRow[];
+  pendingWithdrawals: AdminPendingWithdrawal[];
+}
+
 export function buildReferralLink(
   botUsername: string,
   miniAppShortName: string,
@@ -103,13 +148,15 @@ export function buildReferralLink(
 }
 
 export const REFERRAL_BONUS_BDT = 10;
+export const STAR_RATE_BDT = 2.5;
+export const MIN_WITHDRAW_BDT = 250;
 
 export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
   {
     id: 'bkash',
     name: 'bKash',
     nameBn: 'বিকাশ',
-    minBdt: 50,
+    minBdt: MIN_WITHDRAW_BDT,
     rateLabel: '৳1 = ৳1 (Instant / 24h)',
     placeholder: '01XXXXXXXXX',
     accountLabel: 'bKash Personal Number',
@@ -121,7 +168,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     id: 'nagad',
     name: 'Nagad',
     nameBn: 'নগদ',
-    minBdt: 50,
+    minBdt: MIN_WITHDRAW_BDT,
     rateLabel: '৳1 = ৳1 (No Fee)',
     placeholder: '01XXXXXXXXX',
     accountLabel: 'Nagad Personal Number',
@@ -133,7 +180,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     id: 'rocket',
     name: 'Rocket',
     nameBn: 'রকেট',
-    minBdt: 100,
+    minBdt: MIN_WITHDRAW_BDT,
     rateLabel: '৳1 = ৳1 (DBBL)',
     placeholder: '01XXXXXXXXXX',
     accountLabel: 'Rocket Account Number',
@@ -145,7 +192,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     id: 'upay',
     name: 'Upay',
     nameBn: 'উপায়',
-    minBdt: 50,
+    minBdt: MIN_WITHDRAW_BDT,
     rateLabel: '৳1 = ৳1 (UCB)',
     placeholder: '01XXXXXXXXX',
     accountLabel: 'Upay Wallet Number',
@@ -157,7 +204,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     id: 'binance',
     name: 'Binance Pay',
     nameBn: 'বাইনান্স USDT',
-    minBdt: 120,
+    minBdt: MIN_WITHDRAW_BDT,
     rateLabel: '৳120 ≈ 1.00 USDT',
     placeholder: 'Binance Pay ID or Email',
     accountLabel: 'Binance Pay ID / UID',
@@ -169,8 +216,8 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     id: 'telegram_stars',
     name: 'Telegram Stars',
     nameBn: 'টেলিগ্রাম স্টার',
-    minBdt: 50,
-    rateLabel: '৳2.50 = 1 Star',
+    minBdt: MIN_WITHDRAW_BDT,
+    rateLabel: '৳2.50 = 1 Star (Min 100 ★)',
     placeholder: '@username',
     accountLabel: 'Telegram @username',
     accentColor: '#0369A1',
@@ -185,7 +232,7 @@ export function formatReceiveLabel(method: WithdrawMethodId, amountBdt: number):
     return `${usdt.toFixed(2)} USDT`;
   }
   if (method === 'telegram_stars') {
-    const stars = Math.max(1, Math.floor(amountBdt / 2.5));
+    const stars = Math.max(0, Math.floor(amountBdt / STAR_RATE_BDT));
     return `${stars} Stars`;
   }
   return `৳${amountBdt.toFixed(2)}`;

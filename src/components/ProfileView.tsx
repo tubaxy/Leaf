@@ -6,8 +6,8 @@ import {
   type ReferralEntry,
   type UserProfile,
 } from '../../shared/types.ts';
-import { LeafLogo } from './LeafLogo.tsx';
 import { LeafWatermark } from './LeafCardEffects.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -47,14 +47,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         <div className="relative z-10 flex flex-col items-center gap-6 sm:flex-row sm:justify-between">
           <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
-            <div className="relative flex h-[78px] w-[78px] shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#15803D] via-[#10B981] to-[#6EE7B7] p-[3px] shadow-[0_12px_26px_-10px_rgba(16,185,129,0.5)]">
-              <div className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-b from-[#FFFFFF] to-[#EDF9F0]">
-                <LeafLogo size={38} animated={false} />
-              </div>
-              <span className="absolute -bottom-1.5 flex h-5 min-w-[24px] items-center justify-center rounded-full bg-gradient-to-r from-[#0F3D24] to-[#15803D] px-1.5 text-[10px] font-bold text-white ring-2 ring-white tabular-nums">
-                {user.leafStreak}d
-              </span>
-            </div>
+            <UserAvatar
+              avatarUrl={user.avatarUrl}
+              firstName={user.firstName}
+              streak={user.leafStreak}
+              size="md"
+              animated={false}
+            />
             <div>
               <h1 className="text-xl font-extrabold tracking-tight text-[#0C2316]">
                 {user.firstName} {user.lastName}
