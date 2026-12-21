@@ -8,11 +8,12 @@ import {
   User,
   Wallet,
 } from 'lucide-react';
-import type {
-  AppBootstrapPayload,
-  TabKey,
-  TaskItem,
-  WithdrawMethodId,
+import {
+  buildReferralLink,
+  type AppBootstrapPayload,
+  type TabKey,
+  type TaskItem,
+  type WithdrawMethodId,
 } from '../shared/types.ts';
 import {
   completeTask,
@@ -169,7 +170,7 @@ export default function App() {
   const handleShareReferral = useCallback(() => {
     if (!data) return;
     triggerHaptic('light');
-    const url = `https://t.me/${data.botUsername}?start=ref_${data.user.referralCode}`;
+    const url = buildReferralLink(data.botUsername, data.miniAppShortName, data.user.referralCode);
     const text = `Join Leaf | তারু — Watch videos, complete easy tasks, and earn Taka daily!`;
     shareTelegramUrl(url, text);
   }, [data]);
@@ -267,6 +268,7 @@ export default function App() {
             user={data.user}
             tasks={data.tasks}
             botUsername={data.botUsername}
+            miniAppShortName={data.miniAppShortName}
             onNavigate={setActiveTab}
             onStartTask={handleStartTask}
             onShareReferral={handleShareReferral}
@@ -314,6 +316,7 @@ export default function App() {
             user={data.user}
             referrals={data.referrals}
             botUsername={data.botUsername}
+            miniAppShortName={data.miniAppShortName}
             onShareReferral={handleShareReferral}
           />
         )}

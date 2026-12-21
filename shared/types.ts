@@ -85,9 +85,21 @@ export interface AppBootstrapPayload {
   referrals: ReferralEntry[];
   withdrawals: WithdrawalEntry[];
   botUsername: string;
+  miniAppShortName: string;
   adsgramBlockId: string;
   adsgramTaskBlockId: string;
   referralBonusBdt: number;
+  referralJustApplied?: boolean;
+}
+
+export function buildReferralLink(
+  botUsername: string,
+  miniAppShortName: string,
+  referralCode: string,
+): string {
+  const cleanBot = botUsername.replace(/^@/, '');
+  const cleanApp = miniAppShortName.replace(/^\/+|\/+$/g, '') || 'app';
+  return `https://t.me/${cleanBot}/${cleanApp}?startapp=ref_${referralCode}`;
 }
 
 export const REFERRAL_BONUS_BDT = 10;

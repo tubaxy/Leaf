@@ -284,11 +284,39 @@ export interface TelegramIdentityInput {
   referralCode?: string;
 }
 
+async function notifyReferrerOnTelegram(
+  referrerTelegramId: number,
+  newUserName: string,
+  newBalanceBdt: number,
+) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken || !referrerTelegramId || referrerTelegramId <= 0) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: referrerTelegramId,
+        text:
+          `🎉 অভিনন্দন! নতুন রেফার সফল হয়েছে!\n\n` +
+          `👤 বন্ধু: ${newUserName || 'New Member'}\n` +
+          `🎁 বোনাস: +৳${REFERRAL_BONUS_BDT.toFixed(2)}\n` +
+          `💰 বর্তমান ব্যালেন্স: ৳${newBalanceBdt.toFixed(2)}`,
+      }),
+    });
+  } catch {
+    // Non-blocking notification failure
+  }
+}
+
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
+  const miniAppShortName =
+    (process.env.TELEGRAM_MINI_APP_NAME || 'app').replace(/^\/+|\/+$/g, '') || 'app';
   const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '66917').trim();
   const adsgramBlockId2 = (process.env.ADSGRAM_BLOCK_ID_2 || adsgramBlockId).trim();
   const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66918').trim();
+  let referralJustApplied = false;
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
@@ -318,7 +346,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       userRow = inserted;
 
       if (input.referralCode) {
-        await supabase.rpc('apply_referral_bonus', {
+        const { data: refResult } = await supabase.rpc('apply_referral_bonus', {
           p_referred_user_id: userRow.id,
           p_referral_code: input.referralCode,
         });
@@ -328,6 +356,21 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           .eq('id', userRow.id)
           .single();
         if (refreshed) userRow = refreshed;
+        if (refResult?.ok && userRow.referred_by) {
+          referralJustApplied = true;
+          const { data: referrerRow } = await supabase
+            .from('users')
+            .select('telegram_id, balance_bdt')
+            .eq('id', userRow.referred_by)
+            .maybeSingle();
+          if (referrerRow?.telegram_id) {
+            void notifyReferrerOnTelegram(
+              Number(referrerRow.telegram_id),
+              String(userRow.first_name || 'New Member'),
+              Number(referrerRow.balance_bdt || 0),
+            );
+          }
+        }
       }
     }
 
@@ -407,9 +450,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       referrals,
       withdrawals,
       botUsername,
+      miniAppShortName,
       adsgramBlockId,
       adsgramTaskBlockId,
       referralBonusBdt: REFERRAL_BONUS_BDT,
+      referralJustApplied,
     };
   }
 
@@ -447,10 +492,12 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       );
       if (referrer) {
         user.referredBy = referrer.id;
+        referralJustApplied = true;
         referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
         referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
         referrer.referralCount += 1;
         referrer.referralEarningsBdt = Number((referrer.referralEarningsBdt + REFERRAL_BONUS_BDT).toFixed(2));
+        void notifyReferrerOnTelegram(referrer.telegramId, user.firstName, referrer.balanceBdt);
         db.referrals.unshift({
           id: crypto.randomUUID(),
           referrerId: referrer.id,
@@ -526,9 +573,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     referrals,
     withdrawals,
     botUsername,
+    miniAppShortName,
     adsgramBlockId,
     adsgramTaskBlockId,
     referralBonusBdt: REFERRAL_BONUS_BDT,
+    referralJustApplied,
   };
 }
 

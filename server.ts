@@ -243,13 +243,16 @@ async function startServer() {
         if (text.startsWith('/start')) {
           const parts = text.split(/\s+/);
           const refParam = parts[1]?.startsWith('ref_') ? parts[1].slice(4) : undefined;
-          await ensureUserAndBootstrap({
+          const data = await ensureUserAndBootstrap({
             telegramId: from.id,
             username: from.username,
             firstName: from.first_name,
             lastName: from.last_name,
             referralCode: refParam,
           });
+          const refLine = data.referralJustApplied
+            ? `🎁 রেফারেল সফল হয়েছে! +৳10.00 রেফার বোনাস ক্রেডিট হয়েছে।\n`
+            : '';
           await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -257,6 +260,7 @@ async function startServer() {
               chat_id: message.chat.id,
               text:
                 `স্বাগতম Leaf | তারু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
+                refLine +
                 `ভিডিও অ্যাড ও টাস্ক করে টাকা আয় করুন, প্রতি রেফারে পান ৳10, আর বিকাশ / নগদ / রকেট / উপায় / Binance / Telegram Stars-এ উত্তোলন করুন।`,
               reply_markup: {
                 inline_keyboard: [

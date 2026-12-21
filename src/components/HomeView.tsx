@@ -9,6 +9,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  buildReferralLink,
   REFERRAL_BONUS_BDT,
   type TabKey,
   type TaskItem,
@@ -21,6 +22,7 @@ interface HomeViewProps {
   user: UserProfile;
   tasks: TaskItem[];
   botUsername: string;
+  miniAppShortName: string;
   onNavigate: (tab: TabKey) => void;
   onStartTask: (task: TaskItem) => void;
   onShareReferral: () => void;
@@ -30,6 +32,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   user,
   tasks,
   botUsername,
+  miniAppShortName,
   onNavigate,
   onStartTask,
   onShareReferral,
@@ -40,7 +43,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     (t) => t.category === 'adsgram' && t.completedToday < t.dailyLimit,
   );
 
-  const inviteLink = `https://t.me/${botUsername}?start=ref_${user.referralCode}`;
+  const inviteLink = buildReferralLink(botUsername, miniAppShortName, user.referralCode);
 
   const handleCopy = async () => {
     try {

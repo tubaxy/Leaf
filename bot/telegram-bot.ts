@@ -26,6 +26,13 @@ async function tgCall(method: string, payload: Record<string, unknown>) {
   return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
 }
 
+const MINI_APP_SHORT_NAME =
+  (process.env.TELEGRAM_MINI_APP_NAME || 'app').replace(/^\/+|\/+$/g, '') || 'app';
+
+function makeReferralLink(code: string) {
+  return `https://t.me/${BOT_USERNAME}/${MINI_APP_SHORT_NAME}?startapp=ref_${code}`;
+}
+
 async function handleUpdate(update: {
   update_id: number;
   message?: {
@@ -54,10 +61,15 @@ async function handleUpdate(update: {
       referralCode,
     });
 
+    const refLine = data.referralJustApplied
+      ? `🎁 রেফারেল সফল হয়েছে! +৳10.00 রেফার বোনাস ক্রেডিট হয়েছে।\n`
+      : '';
+
     await tgCall('sendMessage', {
       chat_id: chatId,
       text:
         `🌿 স্বাগতম Leaf | তারু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
+        refLine +
         `💰 আপনার ব্যালেন্স: ৳${data.user.balanceBdt.toFixed(2)}\n` +
         `👥 প্রতি সফল রেফারে: ৳10\n` +
         `💳 উত্তোলন: bKash, Nagad, Rocket, Upay, Binance & Telegram Stars\n\n` +
@@ -69,7 +81,7 @@ async function handleUpdate(update: {
             {
               text: '👥 Invite Friends (৳10 / Refer)',
               url: `https://t.me/share/url?url=${encodeURIComponent(
-                `https://t.me/${BOT_USERNAME}?start=ref_${data.user.referralCode}`,
+                makeReferralLink(data.user.referralCode),
               )}&text=${encodeURIComponent('Join Leaf | তারু and earn Taka daily with ads & tasks!')}`,
             },
           ],
@@ -103,10 +115,10 @@ async function handleUpdate(update: {
       firstName: from.first_name,
       lastName: from.last_name,
     });
-    const link = `https://t.me/${BOT_USERNAME}?start=ref_${data.user.referralCode}`;
+    const link = makeReferralLink(data.user.referralCode);
     await tgCall('sendMessage', {
       chat_id: chatId,
-      text: `👥 প্রতি সফল রেফারে ৳10!\nআপনার রেফার লিংক:\n${link}`,
+      text: `👥 প্রতি সফল রেফারে ৳10!\nলিংকে ক্লিক করলেই সরাসরি Mini App ওপেন হবে:\n${link}`,
     });
   }
 }

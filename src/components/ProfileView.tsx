@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Gift, Share2, Users } from 'lucide-react';
 import {
+  buildReferralLink,
   REFERRAL_BONUS_BDT,
   type ReferralEntry,
   type UserProfile,
@@ -12,6 +13,7 @@ interface ProfileViewProps {
   user: UserProfile;
   referrals: ReferralEntry[];
   botUsername: string;
+  miniAppShortName: string;
   onShareReferral: () => void;
 }
 
@@ -19,11 +21,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   referrals,
   botUsername,
+  miniAppShortName,
   onShareReferral,
 }) => {
   const [copied, setCopied] = useState(false);
 
-  const inviteLink = `https://t.me/${botUsername}?start=ref_${user.referralCode}`;
+  const inviteLink = buildReferralLink(botUsername, miniAppShortName, user.referralCode);
 
   const handleCopy = async () => {
     try {
