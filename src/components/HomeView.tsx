@@ -82,9 +82,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {user.firstName} {user.lastName}
           </h1>
           <div className="mt-0.5 text-xs font-medium text-[#506C5B] tabular-nums">
-            @{user.username}
-            <span className="mx-1.5 text-[#9ABAA2]" aria-hidden="true">·</span>
-            ID {user.telegramId}
+            {user.username &&
+            user.username !== 'guest' &&
+            user.username !== 'member' &&
+            !user.username.startsWith('user_') ? (
+              <>
+                @{user.username}
+                <span className="mx-1.5 text-[#9ABAA2]" aria-hidden="true">·</span>
+                UID {user.telegramId}
+              </>
+            ) : (
+              <>UID {user.telegramId}</>
+            )}
           </div>
         </div>
       </section>

@@ -28,6 +28,7 @@ import {
 import { getTelegramInitData, initTelegramWebApp, triggerHaptic } from '../lib/telegram.ts';
 import { LeafLogo } from './LeafLogo.tsx';
 import { AmbientLeafBackdrop } from './LeafCardEffects.tsx';
+import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
 type AdminTab = 'users' | 'withdrawals';
 
@@ -867,6 +868,7 @@ export default function AdminPanel() {
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
+                          {method && <PaymentMethodIcon method={method} size="sm" />}
                           <span
                             className="rounded-lg px-2 py-0.5 text-[11px] font-extrabold"
                             style={{

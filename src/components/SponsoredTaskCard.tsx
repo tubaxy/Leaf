@@ -128,21 +128,35 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                 লোড হতে ৩০ সেকেন্ড থেকে ২ মিনিট সময় লাগতে পারে, অনুগ্রহ করে অপেক্ষা করুন।
               </p>
               <div className="mt-4 w-full space-y-2.5">
-                <div className="flex animate-pulse items-center gap-3 rounded-xl bg-[#EFF7F1] p-3">
-                  <div className="h-11 w-11 shrink-0 rounded-xl bg-[#D2E8D6]" />
+                <div className="flex items-center gap-3 rounded-xl border border-[#DCECE0] bg-[#EFF7F1] p-3">
+                  <div className="h-11 w-11 shrink-0 animate-pulse rounded-xl bg-[#D2E8D6]" />
                   <div className="flex-1 space-y-2">
-                    <div className="h-3 w-3/5 rounded-full bg-[#D2E8D6]" />
-                    <div className="h-2.5 w-2/5 rounded-full bg-[#DCECE0]" />
+                    <div className="h-3 w-3/5 animate-pulse rounded-full bg-[#D2E8D6]" />
+                    <div className="h-2.5 w-2/5 animate-pulse rounded-full bg-[#DCECE0]" />
                   </div>
-                  <div className="h-9 w-[74px] shrink-0 rounded-xl bg-[#CBE4D0]" />
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex h-9 w-[92px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A]/85 px-2 text-[11px] font-bold text-white cursor-wait"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Loading...
+                  </button>
                 </div>
-                <div className="flex animate-pulse items-center gap-3 rounded-xl bg-[#EFF7F1] p-3 opacity-70">
-                  <div className="h-11 w-11 shrink-0 rounded-xl bg-[#D2E8D6]" />
+                <div className="flex items-center gap-3 rounded-xl border border-[#DCECE0] bg-[#EFF7F1]/80 p-3 opacity-80">
+                  <div className="h-11 w-11 shrink-0 animate-pulse rounded-xl bg-[#D2E8D6]" />
                   <div className="flex-1 space-y-2">
-                    <div className="h-3 w-2/4 rounded-full bg-[#D2E8D6]" />
-                    <div className="h-2.5 w-1/3 rounded-full bg-[#DCECE0]" />
+                    <div className="h-3 w-2/4 animate-pulse rounded-full bg-[#D2E8D6]" />
+                    <div className="h-2.5 w-1/3 animate-pulse rounded-full bg-[#DCECE0]" />
                   </div>
-                  <div className="h-9 w-[74px] shrink-0 rounded-xl bg-[#CBE4D0]" />
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex h-9 w-[92px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A]/70 px-2 text-[11px] font-bold text-white cursor-wait"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Loading...
+                  </button>
                 </div>
               </div>
             </div>

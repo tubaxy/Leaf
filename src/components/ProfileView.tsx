@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Gift, Share2, Users } from 'lucide-react';
+import { ArrowRight, Check, Copy, Gift, Share2, ShieldCheck, Users } from 'lucide-react';
 import {
   buildReferralLink,
   REFERRAL_BONUS_BDT,
@@ -14,7 +14,30 @@ interface ProfileViewProps {
   referrals: ReferralEntry[];
   botUsername: string;
   miniAppShortName: string;
+  isAdmin?: boolean;
   onShareReferral: () => void;
+}
+
+function hasRealUsername(username?: string | null): boolean {
+  if (!username) return false;
+  const clean = username.trim().replace(/^@/, '');
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  return (
+    lower !== 'telegram_user' &&
+    lower !== 'member' &&
+    lower !== 'guest' &&
+    !lower.startsWith('user_')
+  );
+}
+
+function maskText(value: string): string {
+  const clean = value.trim().replace(/^@/, '');
+  if (clean.length <= 1) return '*';
+  if (clean.length === 2) return `${clean[0]}*`;
+  if (clean.length === 3) return `${clean[0]}*${clean[2]}`;
+  if (clean.length <= 5) return `${clean.slice(0, 2)}***`;
+  return `${clean.slice(0, 2)}***${clean.slice(-2)}`;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -22,11 +45,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   referrals,
   botUsername,
   miniAppShortName,
+  isAdmin = false,
   onShareReferral,
 }) => {
   const [copied, setCopied] = useState(false);
 
   const inviteLink = buildReferralLink(botUsername, miniAppShortName, user.referralCode);
+  const showOwnUsername = hasRealUsername(user.username);
 
   const handleCopy = async () => {
     try {
@@ -59,9 +84,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {user.firstName} {user.lastName}
               </h1>
               <div className="mt-0.5 text-xs font-medium text-[#506C5B] tabular-nums">
-                @{user.username}
-                <span className="mx-1.5 text-[#9ABAA2]" aria-hidden="true">·</span>
-                ID {user.telegramId}
+                {showOwnUsername ? (
+                  <>
+                    @{user.username}
+                    <span className="mx-1.5 text-[#9ABAA2]" aria-hidden="true">·</span>
+                    UID {user.telegramId}
+                  </>
+                ) : (
+                  <>UID {user.telegramId}</>
+                )}
               </div>
             </div>
           </div>
@@ -88,6 +119,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Admin Panel CTA (visible only for verified admin Telegram accounts) */}
+      {isAdmin && (
+        <a
+          href="/admin"
+          className="leaf-card leaf-card-interactive flex items-center justify-between gap-4 border-[#9FD4AA] bg-gradient-to-r from-[#ECF9EF] via-[#FFFFFF] to-[#E6F6F2] p-4 sm:p-5"
+        >
+          <div className="flex min-w-0 items-center gap-3.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0C3B24] to-[#0F766E] text-white shadow-[0_8px_18px_-8px_rgba(12,59,36,0.5)]">
+              <ShieldCheck className="h-5 w-5" strokeWidth={2.1} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold text-[#0C2316]">Admin Panel</div>
+              <div className="truncate text-xs text-[#506C5B]">
+                Manage users, balances, bans & pending withdrawals
+              </div>
+            </div>
+          </div>
+          <span className="leaf-btn-primary inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3.5 text-xs font-bold">
+            Open
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </a>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Bot-Link Referral Card (no manual code input) */}
@@ -132,7 +187,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </section>
 
-        {/* Invited Friends */}
+        {/* Invited Friends (masked name/username + UID) */}
         <section className="leaf-card relative overflow-hidden p-5 sm:p-6 lg:col-span-6">
           <LeafWatermark className="-right-8 -bottom-10 h-28 w-28" opacity={0.07} />
           <div className="relative z-10 flex items-center justify-between border-b border-[#DCECE0] pb-3.5">
@@ -156,24 +211,43 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           ) : (
             <div className="relative z-10 mt-1 divide-y divide-[#E4F1E7]">
-              {referrals.map((ref) => (
-                <div key={ref.id} className="flex items-center justify-between py-3">
-                  <div>
-                    <div className="text-sm font-semibold text-[#0C2316]">{ref.referredName}</div>
-                    <div className="text-xs text-[#506C5B]">
-                      @{ref.referredUsername}
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {new Date(ref.createdAt).toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                      })}
+              {referrals.map((ref) => {
+                const showRefUsername = hasRealUsername(ref.referredUsername);
+                const maskedName = maskText(ref.referredName || 'Member');
+                const dateLabel = new Date(ref.createdAt).toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                });
+                return (
+                  <div key={ref.id} className="flex items-center justify-between gap-3 py-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[#0C2316]">
+                        {maskedName}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-[#506C5B] tabular-nums">
+                        {showRefUsername ? (
+                          <span>@{maskText(ref.referredUsername)}</span>
+                        ) : null}
+                        {ref.referredTelegramId ? (
+                          <>
+                            {showRefUsername && <span aria-hidden="true">·</span>}
+                            <span className="font-mono font-semibold text-[#0C2316]">
+                              UID: {ref.referredTelegramId}
+                            </span>
+                          </>
+                        ) : !showRefUsername ? (
+                          <span>Telegram User</span>
+                        ) : null}
+                        <span aria-hidden="true">·</span>
+                        <span>{dateLabel}</span>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-sm font-bold text-[#15803D] tabular-nums">
+                      +৳{ref.bonusBdt.toFixed(2)}
                     </div>
                   </div>
-                  <div className="text-sm font-bold text-[#15803D] tabular-nums">
-                    +৳{ref.bonusBdt.toFixed(2)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

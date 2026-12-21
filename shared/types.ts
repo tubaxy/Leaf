@@ -53,6 +53,7 @@ export interface ReferralEntry {
   id: string;
   referredName: string;
   referredUsername: string;
+  referredTelegramId?: number | null;
   bonusBdt: number;
   status: 'pending' | 'credited' | 'rejected';
   createdAt: string;
@@ -79,6 +80,7 @@ export interface WithdrawMethodConfig {
   accentColor: string;
   softBg: string;
   shortTag: string;
+  logoUrl?: string;
 }
 
 export interface AppBootstrapPayload {
@@ -92,6 +94,7 @@ export interface AppBootstrapPayload {
   adsgramTaskBlockId: string;
   referralBonusBdt: number;
   referralJustApplied?: boolean;
+  isAdmin?: boolean;
 }
 
 export interface AdminStats {
@@ -163,6 +166,8 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     accentColor: '#D12053',
     softBg: '#FCE8EE',
     shortTag: 'bK',
+    logoUrl:
+      'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRjwYV2M9b_QwHIqhZDlENEIpxOPvfdDQLpmkNNL_k2KA&s=10',
   },
   {
     id: 'nagad',
@@ -175,6 +180,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     accentColor: '#EA580C',
     softBg: '#FFF1E8',
     shortTag: 'NG',
+    logoUrl: 'https://download.logo.wine/logo/Nagad/Nagad-Logo.wine.png',
   },
   {
     id: 'rocket',
@@ -187,6 +193,8 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     accentColor: '#7C3AED',
     softBg: '#F3EEFF',
     shortTag: 'RK',
+    logoUrl:
+      'https://static.vecteezy.com/system/resources/thumbnails/068/706/013/small/rocket-color-logo-mobile-banking-icon-free-png.png',
   },
   {
     id: 'upay',
@@ -199,6 +207,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     accentColor: '#0284C7',
     softBg: '#EAF5FC',
     shortTag: 'UP',
+    logoUrl: 'https://today.thefinancialexpress.com.bd/public/uploads/p9-Upay-Logo.jpg',
   },
   {
     id: 'binance',
@@ -211,6 +220,7 @@ export const WITHDRAW_METHODS: WithdrawMethodConfig[] = [
     accentColor: '#B45309',
     softBg: '#FEF5E4',
     shortTag: 'BN',
+    logoUrl: 'https://download.logo.wine/logo/Binance/Binance-Logo.wine.png',
   },
   {
     id: 'telegram_stars',

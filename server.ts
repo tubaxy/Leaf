@@ -336,8 +336,15 @@ async function startServer() {
   app.get('/api/bootstrap', async (req: Request, res: Response) => {
     try {
       const identity = resolveRequestIdentity(req);
+      const initData = String(req.headers['x-telegram-init-data'] || '');
+      const extracted = verifyAndExtractTelegramInitData(initData);
+      const isAdmin = Boolean(
+        extracted.cryptographicallyVerified &&
+          extracted.user &&
+          getAdminTelegramIds().has(extracted.user.id),
+      );
       const payload = await ensureUserAndBootstrap(identity);
-      res.json(payload);
+      res.json({ ...payload, isAdmin });
     } catch (err) {
       console.error('Bootstrap error:', err);
       res.status(500).json({ error: 'Failed to load account data.' });

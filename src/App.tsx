@@ -332,6 +332,7 @@ export default function App() {
             referrals={data.referrals}
             botUsername={data.botUsername}
             miniAppShortName={data.miniAppShortName}
+            isAdmin={data.isAdmin}
             onShareReferral={handleShareReferral}
           />
         )}

@@ -10,6 +10,7 @@ import {
   type WithdrawalEntry,
 } from '../../shared/types.ts';
 import { LeafWatermark } from './LeafCardEffects.tsx';
+import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
 interface WithdrawViewProps {
   user: UserProfile;
@@ -106,18 +107,13 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
                       : 'border-[#D4E9D8] bg-white hover:border-[#A9D5B2]'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between">
-                    <span
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[11px] font-bold"
-                      style={{ backgroundColor: m.softBg, color: m.accentColor }}
-                    >
-                      {m.shortTag}
-                    </span>
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <PaymentMethodIcon method={m} size="md" />
                     <span className="text-[10px] font-medium text-[#506C5B] tabular-nums">
                       Min ৳{m.minBdt}
                     </span>
                   </div>
-                  <div className="mt-1.5 text-xs font-bold text-[#0C2316]">
+                  <div className="mt-2 text-xs font-bold text-[#0C2316]">
                     {m.name}
                   </div>
                 </button>
@@ -243,14 +239,17 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
               });
               return (
                 <div key={w.id} className="flex items-center justify-between gap-3 py-3.5">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#0C2316]">
-                      {cfg?.name || w.method} · {w.receiveLabel}
-                    </div>
-                    <div className="mt-0.5 truncate text-xs text-[#506C5B] tabular-nums">
-                      {w.accountNumber}
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {dateLabel}
+                  <div className="flex min-w-0 items-center gap-3">
+                    {cfg && <PaymentMethodIcon method={cfg} size="sm" />}
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[#0C2316]">
+                        {cfg?.name || w.method} · {w.receiveLabel}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-[#506C5B] tabular-nums">
+                        {w.accountNumber}
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {dateLabel}
+                      </div>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1 text-xs font-semibold">

@@ -387,7 +387,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           .eq('completed_date', todayStr()),
         supabase
           .from('referrals')
-          .select('id, bonus_bdt, status, created_at, referred:referred_user_id(first_name, username)')
+          .select('id, bonus_bdt, status, created_at, referred:referred_user_id(first_name, username, telegram_id)')
           .eq('referrer_id', user.id)
           .order('created_at', { ascending: false })
           .limit(30),
@@ -424,11 +424,16 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     }));
 
     const referrals: ReferralEntry[] = (refRows || []).map((r) => {
-      const joined = (r.referred || {}) as { first_name?: string; username?: string };
+      const joined = (r.referred || {}) as {
+        first_name?: string;
+        username?: string;
+        telegram_id?: number;
+      };
       return {
         id: String(r.id),
-        referredName: joined.first_name || 'Friend',
-        referredUsername: joined.username || 'telegram_user',
+        referredName: joined.first_name || 'Member',
+        referredUsername: joined.username || '',
+        referredTelegramId: joined.telegram_id ? Number(joined.telegram_id) : null,
         bonusBdt: Number(r.bonus_bdt),
         status: r.status as 'pending' | 'credited' | 'rejected',
         createdAt: String(r.created_at),
@@ -508,6 +513,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           referredUserId: user.id,
           referredName: user.firstName,
           referredUsername: user.username,
+          referredTelegramId: user.telegramId,
           bonusBdt: REFERRAL_BONUS_BDT,
           status: 'credited',
           createdAt: new Date().toISOString(),
@@ -547,17 +553,20 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         t.adsgramBlockId || (t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId),
     }));
 
+  const userMapById = new Map(db.users.map((u) => [u.id, u]));
   const referrals: ReferralEntry[] = db.referrals
     .filter((r) => r.referrerId === user!.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 30)
-    .map(({ id, referredName, referredUsername, bonusBdt, status, createdAt }) => ({
-      id,
-      referredName,
-      referredUsername,
-      bonusBdt,
-      status,
-      createdAt,
+    .map((r) => ({
+      id: r.id,
+      referredName: r.referredName,
+      referredUsername: r.referredUsername,
+      referredTelegramId:
+        r.referredTelegramId ?? userMapById.get(r.referredUserId)?.telegramId ?? null,
+      bonusBdt: r.bonusBdt,
+      status: r.status,
+      createdAt: r.createdAt,
     }));
 
   const withdrawals: WithdrawalEntry[] = db.withdrawals
@@ -784,6 +793,7 @@ export async function applyReferralCodeForUser(
     referredUserId: user.id,
     referredName: user.firstName,
     referredUsername: user.username,
+    referredTelegramId: user.telegramId,
     bonusBdt: REFERRAL_BONUS_BDT,
     status: 'credited',
     createdAt: new Date().toISOString(),
