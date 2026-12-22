@@ -90,6 +90,7 @@ export interface AppSettings {
   channelChatId?: string;
   paymentGroupChatId?: string;
   globalNotice: string;
+  autoPaymentPostsEnabled?: boolean;
   updatedAt?: string;
 }
 
@@ -150,6 +151,20 @@ export interface AdminOverviewPayload {
   users: AdminUserRow[];
   pendingWithdrawals: AdminPendingWithdrawal[];
   settings?: AppSettings;
+}
+
+export interface AdminBroadcastJob {
+  id: string;
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  total: number;
+  processed: number;
+  sent: number;
+  blocked: number;
+  failed: number;
+  startedAt: string;
+  finishedAt?: string;
+  lastError?: string;
+  messagePreview: string;
 }
 
 export function buildReferralLink(

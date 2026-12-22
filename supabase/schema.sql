@@ -306,11 +306,13 @@ create table if not exists public.app_settings (
   channel_chat_id text not null default '',
   payment_group_chat_id text not null default '',
   global_notice text not null default '',
+  auto_payment_posts_enabled boolean not null default true,
   updated_at timestamptz not null default now()
 );
 
 alter table public.app_settings add column if not exists channel_chat_id text not null default '';
 alter table public.app_settings add column if not exists payment_group_chat_id text not null default '';
+alter table public.app_settings add column if not exists auto_payment_posts_enabled boolean not null default true;
 
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 

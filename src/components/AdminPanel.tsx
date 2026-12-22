@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   WITHDRAW_METHODS,
+  type AdminBroadcastJob,
   type AdminOverviewPayload,
   type AdminUserRow,
   type AppSettings,
@@ -38,7 +39,7 @@ import { LeafLogo } from './LeafLogo.tsx';
 import { AmbientLeafBackdrop } from './LeafCardEffects.tsx';
 import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
-type AdminTab = 'users' | 'withdrawals' | 'settings';
+type AdminTab = 'users' | 'withdrawals' | 'broadcast' | 'settings';
 
 interface SessionResponse {
   authenticated: boolean;
@@ -94,12 +95,27 @@ export default function AdminPanel() {
     channelChatId: '',
     paymentGroupChatId: '',
     globalNotice: '',
+    autoPaymentPostsEnabled: true,
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingGroupPost, setTestingGroupPost] = useState(false);
+  const [sendingSamplePost, setSendingSamplePost] = useState(false);
   const [testPostResult, setTestPostResult] = useState<{
     ok: boolean;
     message: string;
+  } | null>(null);
+
+  const [broadcastMessage, setBroadcastMessage] = useState('');
+  const [broadcastIncludeAppBtn, setBroadcastIncludeAppBtn] = useState(true);
+  const [broadcastBtnText, setBroadcastBtnText] = useState('');
+  const [broadcastBtnUrl, setBroadcastBtnUrl] = useState('');
+  const [broadcastTestId, setBroadcastTestId] = useState('');
+  const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [broadcastTestBusy, setBroadcastTestBusy] = useState(false);
+  const [broadcastJob, setBroadcastJob] = useState<AdminBroadcastJob | null>(null);
+  const [broadcastFeedback, setBroadcastFeedback] = useState<{
+    ok: boolean;
+    text: string;
   } | null>(null);
 
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -155,6 +171,10 @@ export default function AdminPanel() {
             channelChatId: json.settings.channelChatId || '',
             paymentGroupChatId: json.settings.paymentGroupChatId || '',
             globalNotice: json.settings.globalNotice || '',
+            autoPaymentPostsEnabled:
+              typeof json.settings.autoPaymentPostsEnabled === 'boolean'
+                ? json.settings.autoPaymentPostsEnabled
+                : true,
           });
         }
       } catch {
@@ -189,6 +209,9 @@ export default function AdminPanel() {
         setAuthenticated(Boolean(data.authenticated));
         setAuthMode(data.mode);
         setPasswordConfigured(Boolean(data.passwordConfigured));
+        if (data.telegramId) {
+          setBroadcastTestId((prev) => prev || String(data.telegramId));
+        }
         if (data.authenticated) {
           setLoadingOverview(true);
           try {
@@ -207,6 +230,10 @@ export default function AdminPanel() {
                   channelChatId: ovJson.settings.channelChatId || '',
                   paymentGroupChatId: ovJson.settings.paymentGroupChatId || '',
                   globalNotice: ovJson.settings.globalNotice || '',
+                  autoPaymentPostsEnabled:
+                    typeof ovJson.settings.autoPaymentPostsEnabled === 'boolean'
+                      ? ovJson.settings.autoPaymentPostsEnabled
+                      : true,
                 });
               }
             }
@@ -432,6 +459,10 @@ export default function AdminPanel() {
           channelChatId: json.settings.channelChatId || '',
           paymentGroupChatId: json.settings.paymentGroupChatId || '',
           globalNotice: json.settings.globalNotice,
+          autoPaymentPostsEnabled:
+            typeof json.settings.autoPaymentPostsEnabled === 'boolean'
+              ? json.settings.autoPaymentPostsEnabled
+              : true,
         });
         setOverview((prev) => (prev ? { ...prev, settings: json.settings } : prev));
       }
@@ -482,6 +513,139 @@ export default function AdminPanel() {
       });
     } finally {
       setTestingGroupPost(false);
+    }
+  };
+
+  const handleSendSampleAutoPost = async () => {
+    setSendingSamplePost(true);
+    setTestPostResult(null);
+    try {
+      const res = await fetch('/api/admin/settings/trigger-auto-post', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({}),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        sample?: { userName: string; method: string; amountBdt: number; status: string };
+      };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        setTestPostResult({
+          ok: false,
+          message: json.error || 'Could not send sample auto post.',
+        });
+        return;
+      }
+      triggerHaptic('success');
+      const s = json.sample;
+      setTestPostResult({
+        ok: true,
+        message: s
+          ? `Auto post sent: ${s.method} · ৳${s.amountBdt} (${s.status})`
+          : 'Sample Bangla auto-post sent to Payment Group!',
+      });
+    } catch {
+      setTestPostResult({
+        ok: false,
+        message: 'Network error while sending auto post.',
+      });
+    } finally {
+      setSendingSamplePost(false);
+    }
+  };
+
+  const fetchBroadcastStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/broadcast/status', {
+        credentials: 'include',
+        headers: buildHeaders(false),
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { ok?: boolean; job?: AdminBroadcastJob | null };
+      if (json.ok) {
+        setBroadcastJob(json.job ?? null);
+      }
+    } catch {
+      // ignore transient poll error
+    }
+  }, [buildHeaders]);
+
+  useEffect(() => {
+    if (!authenticated || tab !== 'broadcast') return;
+    void fetchBroadcastStatus();
+  }, [authenticated, tab, fetchBroadcastStatus]);
+
+  useEffect(() => {
+    if (!authenticated || broadcastJob?.status !== 'running') return;
+    const timer = window.setInterval(() => {
+      void fetchBroadcastStatus();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [authenticated, broadcastJob?.status, fetchBroadcastStatus]);
+
+  const handleSendBroadcast = async (testOnly: boolean) => {
+    if (!broadcastMessage.trim()) {
+      setBroadcastFeedback({ ok: false, text: 'অনুগ্রহ করে ব্রডকাস্ট মেসেজ লিখুন।' });
+      return;
+    }
+    if (testOnly && !broadcastTestId.trim()) {
+      setBroadcastFeedback({ ok: false, text: 'Test DM পাঠাতে আপনার Telegram User ID লিখুন।' });
+      return;
+    }
+
+    if (testOnly) setBroadcastTestBusy(true);
+    else setBroadcastBusy(true);
+    setBroadcastFeedback(null);
+
+    try {
+      const res = await fetch('/api/admin/broadcast', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({
+          message: broadcastMessage,
+          includeMiniAppButton: broadcastIncludeAppBtn,
+          customButtonText: broadcastBtnText.trim(),
+          customButtonUrl: broadcastBtnUrl.trim(),
+          ...(testOnly ? { testTelegramId: broadcastTestId.trim() } : {}),
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        testSent?: boolean;
+        job?: AdminBroadcastJob;
+      };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        setBroadcastFeedback({
+          ok: false,
+          text: json.error || 'Could not send broadcast.',
+        });
+        return;
+      }
+
+      triggerHaptic('success');
+      if (json.testSent) {
+        setBroadcastFeedback({
+          ok: true,
+          text: `Test DM সফলভাবে ${broadcastTestId.trim()} আইডিতে পাঠানো হয়েছে!`,
+        });
+      } else if (json.job) {
+        setBroadcastJob(json.job);
+        setBroadcastFeedback({
+          ok: true,
+          text: `${json.job.total} জন ইউজারের কাছে ব্রডকাস্ট শুরু হয়েছে!`,
+        });
+      }
+    } catch {
+      setBroadcastFeedback({ ok: false, text: 'Network error while sending broadcast.' });
+    } finally {
+      setBroadcastTestBusy(false);
+      setBroadcastBusy(false);
     }
   };
 
@@ -709,11 +873,11 @@ export default function AdminPanel() {
         </section>
 
         {/* Tab Switcher */}
-        <section className="flex items-center gap-2 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5">
+        <section className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5 sm:grid-cols-4">
           <button
             type="button"
             onClick={() => setTab('users')}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
               tab === 'users'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -725,7 +889,7 @@ export default function AdminPanel() {
           <button
             type="button"
             onClick={() => setTab('withdrawals')}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
               tab === 'withdrawals'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -747,8 +911,23 @@ export default function AdminPanel() {
           </button>
           <button
             type="button"
+            onClick={() => setTab('broadcast')}
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+              tab === 'broadcast'
+                ? 'leaf-tint-emerald text-white'
+                : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
+            }`}
+          >
+            <Send className="h-4 w-4" />
+            <span>Broadcast</span>
+            {broadcastJob?.status === 'running' && (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#FDE047]" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('settings')}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
               tab === 'settings'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -1091,6 +1270,262 @@ export default function AdminPanel() {
           </section>
         )}
 
+        {/* Broadcast Tab */}
+        {tab === 'broadcast' && (
+          <section className="leaf-card p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCECE0] pb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#16A34A] to-[#0F766E] text-white">
+                  <Send className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0C2316]">
+                    In-Chat Broadcast (All Users)
+                  </h2>
+                  <p className="text-xs text-[#506C5B]">
+                    @leaftaru_bot চ্যাটে সরাসরি সব মেম্বারকে নোটিশ বা অফার পাঠান।
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full border border-[#CBE6D0] bg-[#ECF8EE] px-3 py-1 text-xs font-bold text-[#15803D]">
+                {stats.totalUsers.toLocaleString()} Users
+              </span>
+            </div>
+
+            <div className="mt-5 space-y-4">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label
+                    htmlFor="broadcast-message"
+                    className="text-xs font-semibold text-[#0C2316]"
+                  >
+                    Broadcast Message (Bangla / English)
+                  </label>
+                  <span className="tabular-nums text-[11px] text-[#506C5B]">
+                    {broadcastMessage.length}/3500
+                  </span>
+                </div>
+                <textarea
+                  id="broadcast-message"
+                  rows={5}
+                  maxLength={3500}
+                  value={broadcastMessage}
+                  onChange={(e) => setBroadcastMessage(e.target.value)}
+                  placeholder="উদাহরণ: 🎉 আজকে নতুন টাস্ক যোগ হয়েছে! এখনই অ্যাপ ওপেন করে বোনাস ক্লেইম করুন।"
+                  className="w-full rounded-xl border border-[#CBE6D0] bg-white p-3.5 text-sm leading-relaxed text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5">
+                <div>
+                  <p className="text-xs font-bold text-[#0C2316]">
+                    Include &ldquo;🌿 Leaf | তরু ওপেন করুন&rdquo; Button
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#506C5B]">
+                    মেসেজের নিচে সরাসরি Mini App ওপেন করার বাটন যুক্ত করবে।
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={broadcastIncludeAppBtn}
+                  onClick={() => setBroadcastIncludeAppBtn((prev) => !prev)}
+                  className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                    broadcastIncludeAppBtn ? 'bg-[#15803D]' : 'bg-[#B8CBBF]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      broadcastIncludeAppBtn ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#DCECE0] bg-white p-3.5 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="broadcast-btn-text"
+                    className="mb-1 block text-xs font-semibold text-[#0C2316]"
+                  >
+                    Optional Link Button Label
+                  </label>
+                  <input
+                    id="broadcast-btn-text"
+                    type="text"
+                    maxLength={64}
+                    value={broadcastBtnText}
+                    onChange={(e) => setBroadcastBtnText(e.target.value)}
+                    placeholder="যেমন: 📢 চ্যানেল জয়েন করুন"
+                    className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 text-xs text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="broadcast-btn-url"
+                    className="mb-1 block text-xs font-semibold text-[#0C2316]"
+                  >
+                    Optional Button URL
+                  </label>
+                  <input
+                    id="broadcast-btn-url"
+                    type="url"
+                    value={broadcastBtnUrl}
+                    onChange={(e) => setBroadcastBtnUrl(e.target.value)}
+                    placeholder="https://t.me/..."
+                    className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 text-xs text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                  />
+                </div>
+              </div>
+
+              {broadcastMessage.trim() && (
+                <div className="rounded-2xl border border-[#CBE6D0] bg-[#ECF8EE]/60 p-3.5">
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#506C5B]">
+                    Telegram Chat Preview
+                  </p>
+                  <div className="rounded-xl border border-[#D2E8D6] bg-white p-3 text-xs leading-relaxed text-[#0C2316]">
+                    <p className="font-bold">📢 Leaf | তরু — ঘোষণা</p>
+                    <p className="my-1 text-[#7D9485]">━━━━━━━━━━━━━━━━━━━━</p>
+                    <p className="whitespace-pre-wrap break-words">{broadcastMessage.trim()}</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5 sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <label
+                    htmlFor="broadcast-test-id"
+                    className="mb-1 block text-xs font-semibold text-[#0C2316]"
+                  >
+                    Test DM First (Telegram User ID)
+                  </label>
+                  <input
+                    id="broadcast-test-id"
+                    type="text"
+                    inputMode="numeric"
+                    value={broadcastTestId}
+                    onChange={(e) => setBroadcastTestId(e.target.value.replace(/\D+/g, ''))}
+                    placeholder="e.g. 7760352532"
+                    className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 font-mono text-xs text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={broadcastTestBusy || broadcastBusy}
+                  onClick={() => void handleSendBroadcast(true)}
+                  className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-4 text-xs font-bold text-[#0F766E] transition-colors hover:bg-[#ECF8EE] disabled:opacity-60"
+                >
+                  {broadcastTestBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <MessageCircle className="h-3.5 w-3.5" />
+                  )}
+                  Send Test DM
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  broadcastBusy ||
+                  broadcastTestBusy ||
+                  broadcastJob?.status === 'running' ||
+                  !broadcastMessage.trim()
+                }
+                onClick={() => void handleSendBroadcast(false)}
+                className="leaf-btn-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60"
+              >
+                {broadcastBusy || broadcastJob?.status === 'running' ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Broadcasting to Users...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-4 w-4" />
+                    Send Broadcast to All Users ({stats.totalUsers.toLocaleString()})
+                  </>
+                )}
+              </button>
+
+              {broadcastFeedback && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                    broadcastFeedback.ok
+                      ? 'border-[#BCE2C5] bg-[#EDF9F0] text-[#15803D]'
+                      : 'border-[#F3CCCC] bg-[#FFF5F5] text-[#B91C1C]'
+                  }`}
+                >
+                  {broadcastFeedback.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  )}
+                  <span className="break-words">{broadcastFeedback.text}</span>
+                </div>
+              )}
+
+              {broadcastJob && broadcastJob.status !== 'idle' && (
+                <div className="rounded-2xl border border-[#CBE6D0] bg-white p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0C2316]">
+                      Broadcast Status:{' '}
+                      <span
+                        className={
+                          broadcastJob.status === 'completed'
+                            ? 'text-[#15803D]'
+                            : broadcastJob.status === 'failed'
+                              ? 'text-[#B91C1C]'
+                              : 'text-[#D97706]'
+                        }
+                      >
+                        {broadcastJob.status === 'running'
+                          ? 'Sending...'
+                          : broadcastJob.status === 'completed'
+                            ? 'Completed'
+                            : 'Stopped'}
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-xs font-extrabold text-[#0C2316]">
+                      {broadcastJob.processed} / {broadcastJob.total}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-[#E6F4E9]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#16A34A] to-[#0F766E] transition-all duration-300"
+                      style={{
+                        width: `${
+                          broadcastJob.total > 0
+                            ? Math.min(100, Math.round((broadcastJob.processed / broadcastJob.total) * 100))
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11px]">
+                    <div className="rounded-xl bg-[#ECF8EE] px-2 py-1.5 font-bold text-[#15803D]">
+                      Sent: {broadcastJob.sent}
+                    </div>
+                    <div className="rounded-xl bg-[#FFFBEB] px-2 py-1.5 font-bold text-[#B45309]">
+                      Blocked: {broadcastJob.blocked}
+                    </div>
+                    <div className="rounded-xl bg-[#FFF5F5] px-2 py-1.5 font-bold text-[#B91C1C]">
+                      Failed: {broadcastJob.failed}
+                    </div>
+                  </div>
+                  {broadcastJob.lastError && (
+                    <p className="mt-2 text-[11px] text-[#B91C1C]">
+                      Last notice: {broadcastJob.lastError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Settings Tab */}
         {tab === 'settings' && (
           <section className="leaf-card p-5 sm:p-6">
@@ -1257,7 +1692,38 @@ export default function AdminPanel() {
                 />
               </div>
 
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="flex items-start justify-between gap-4 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5">
+                <div>
+                  <p className="text-xs font-bold text-[#0C2316]">
+                    Auto Bangla Activity Posts (Payment Group)
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[#506C5B]">
+                    দিনে ২–৪ মিনিট পরপর এবং রাতে ১০–১৫ মিনিট পরপর অটো বাংলা উইথড্রয়াল রিকোয়েস্ট ও পেমেন্ট পোস্ট পাঠাবে (৳২৫০–৳১০০০, ৭০% সফল / ৩০% সাবমিট)।
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settingsForm.autoPaymentPostsEnabled !== false}
+                  onClick={() =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      autoPaymentPostsEnabled: prev.autoPaymentPostsEnabled === false,
+                    }))
+                  }
+                  className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                    settingsForm.autoPaymentPostsEnabled !== false ? 'bg-[#15803D]' : 'bg-[#B8CBBF]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      settingsForm.autoPaymentPostsEnabled !== false ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
                 <button
                   type="submit"
                   disabled={savingSettings}
@@ -1291,6 +1757,25 @@ export default function AdminPanel() {
                     <>
                       <Send className="h-4 w-4" />
                       Test Payment Group Post
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={sendingSamplePost}
+                  onClick={() => void handleSendSampleAutoPost()}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#DCECE0] bg-white px-4 text-sm font-bold text-[#15803D] transition-colors hover:bg-[#F4FAF5] disabled:opacity-60 sm:w-auto"
+                >
+                  {sendingSamplePost ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Sending Auto Post...
+                    </>
+                  ) : (
+                    <>
+                      <Megaphone className="h-4 w-4" />
+                      Send Sample Auto Post
                     </>
                   )}
                 </button>

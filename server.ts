@@ -12,11 +12,18 @@ import {
   createWithdrawalForUser,
   ensureUserAndBootstrap,
   getAdminOverview,
+  getBroadcastJobStatus,
   isSupabaseConfigured,
   performTreeAction,
+  postWithdrawalToPaymentGroup,
   saveAppSettings,
   testPaymentGroupPost,
+  triggerAdminBroadcast,
 } from './server/db.ts';
+import {
+  generateSimulatedWithdrawalPost,
+  startAutoPaymentPoster,
+} from './server/autoPaymentPoster.ts';
 import type { WithdrawMethodId } from './shared/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -725,6 +732,10 @@ async function startServer() {
         channelChatId: req.body?.channelChatId,
         paymentGroupChatId: req.body?.paymentGroupChatId,
         globalNotice: req.body?.globalNotice,
+        autoPaymentPostsEnabled:
+          typeof req.body?.autoPaymentPostsEnabled === 'boolean'
+            ? req.body.autoPaymentPostsEnabled
+            : undefined,
       });
       if (!result.ok) {
         res.status(400).json(result);
@@ -759,6 +770,68 @@ async function startServer() {
     }
   });
 
+  app.post('/api/admin/settings/trigger-auto-post', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    try {
+      const sample = generateSimulatedWithdrawalPost();
+      const posted = await postWithdrawalToPaymentGroup(sample);
+      if (!posted) {
+        res.status(400).json({
+          ok: false,
+          error: 'Could not send auto post. Check TELEGRAM_BOT_TOKEN and Payment Group Chat ID first.',
+        });
+        return;
+      }
+      res.json({ ok: true, sample });
+    } catch (err) {
+      console.error('Trigger auto post error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to send sample auto post.' });
+    }
+  });
+
+  app.get('/api/admin/broadcast/status', (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    res.json({ ok: true, job: getBroadcastJobStatus() });
+  });
+
+  app.post('/api/admin/broadcast', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    try {
+      const result = await triggerAdminBroadcast({
+        message: req.body?.message,
+        includeMiniAppButton: req.body?.includeMiniAppButton,
+        customButtonText: req.body?.customButtonText,
+        customButtonUrl: req.body?.customButtonUrl,
+        includeBanned: req.body?.includeBanned,
+        testTelegramId: req.body?.testTelegramId,
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      console.error('Admin broadcast error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to start broadcast.' });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -779,6 +852,7 @@ async function startServer() {
         isSupabaseConfigured() ? 'supabase' : 'local-file'
       })`,
     );
+    startAutoPaymentPoster();
   });
 }
 

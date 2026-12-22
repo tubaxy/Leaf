@@ -7,6 +7,7 @@ import {
   REFERRAL_BONUS_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
+  type AdminBroadcastJob,
   type AdminOverviewPayload,
   type AdminPendingWithdrawal,
   type AdminStats,
@@ -76,6 +77,7 @@ const EMPTY_APP_SETTINGS: AppSettings = {
   channelChatId: '',
   paymentGroupChatId: '',
   globalNotice: '',
+  autoPaymentPostsEnabled: true,
 };
 
 function sanitizeHttpUrl(raw: unknown): { ok: boolean; value: string } {
@@ -254,7 +256,7 @@ async function sendTelegramHtmlMessage(params: {
         parse_mode: 'HTML',
         disable_web_page_preview: true,
         reply_markup: {
-          inline_keyboard: [[{ text: '🌿 Open Leaf | তরু', url: params.appLink }]],
+          inline_keyboard: [[{ text: '🌿 Leaf | তরু ওপেন করুন', url: params.appLink }]],
         },
       }),
     });
@@ -283,20 +285,29 @@ async function sendTelegramHtmlMessage(params: {
   return { ok: false, resolvedChatId: params.chatId, description: first.description };
 }
 
-async function postWithdrawalToPaymentGroup(params: {
-  userName: string;
+const PAYMENT_METHOD_LABELS_BN: Record<WithdrawMethodId, string> = {
+  bkash: 'বিকাশ (bKash)',
+  nagad: 'নগদ (Nagad)',
+  rocket: 'রকেট (Rocket)',
+  upay: 'উপায় (Upay)',
+  binance: 'বাইনান্স পে (Binance)',
+  telegram_stars: 'টেলিগ্রাম স্টারস (Stars)',
+};
+
+export async function postWithdrawalToPaymentGroup(params: {
+  userName?: string;
   telegramId: number;
   method: WithdrawMethodId;
   amountBdt: number;
   receiveLabel: string;
   accountNumber: string;
   status: 'pending' | 'paid';
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
     if (!botToken) {
       console.warn('Payment group post skipped: TELEGRAM_BOT_TOKEN is missing in server .env');
-      return;
+      return false;
     }
 
     const settings = await getAppSettings();
@@ -309,11 +320,10 @@ async function postWithdrawalToPaymentGroup(params: {
       console.warn(
         'Payment group post skipped: Payment Group Chat ID (-100...) is missing.',
       );
-      return;
+      return false;
     }
 
-    const methodCfg = WITHDRAW_METHODS.find((m) => m.id === params.method);
-    const methodName = methodCfg?.name || params.method;
+    const methodName = PAYMENT_METHOD_LABELS_BN[params.method] || params.method;
     const botUsername = (
       process.env.TELEGRAM_BOT_USERNAME ||
       process.env.BOT_USERNAME ||
@@ -328,34 +338,54 @@ async function postWithdrawalToPaymentGroup(params: {
 
     const isPaid = params.status === 'paid';
     const heading = isPaid
-      ? '<b>✅ Withdrawal Approved &amp; Paid</b>'
-      : '<b>🟡 New Withdrawal Request</b>';
-    const statusLine = isPaid ? '✅ Paid (Approved)' : '🟡 Pending';
+      ? '🌿 <b>Leaf | তরু — পেমেন্ট সম্পন্ন!</b> ✅'
+      : '🌿 <b>Leaf | তরু — নতুন উইথড্র রিকোয়েস্ট</b> ⏳';
+    const statusLine = isPaid
+      ? '✅ সফলভাবে পরিশোধিত'
+      : '🟡 যাচাই চলমান (পেন্ডিং)';
+    const footerNote = isPaid
+      ? '🎉 <i>অভিনন্দন! পেমেন্ট সফলভাবে পাঠানো হয়েছে।</i>'
+      : '⚡ <i>রিকোয়েস্ট গ্রহণ করা হয়েছে — শীঘ্রই পেমেন্ট সম্পন্ন হবে।</i>';
+
+    const accountFieldLabel =
+      params.method === 'telegram_stars'
+        ? 'টেলিগ্রাম আইডি'
+        : params.method === 'binance'
+          ? 'বাইনান্স আইডি'
+          : 'অ্যাকাউন্ট নম্বর';
+
     const extraReceive =
       params.method === 'telegram_stars' || params.method === 'binance'
         ? ` (${escapeTelegramHtml(params.receiveLabel)})`
         : '';
 
+    const divider = '━━━━━━━━━━━━━━━━━━━━';
     const text =
-      `${heading}\n\n` +
-      `👤 <b>Name:</b> ${escapeTelegramHtml(params.userName || 'Member')}\n` +
-      `🆔 <b>User ID:</b> <code>${escapeTelegramHtml(maskTelegramId(params.telegramId))}</code>\n` +
-      `💳 <b>Method:</b> ${escapeTelegramHtml(methodName)}\n` +
-      `💰 <b>Amount:</b> ৳${params.amountBdt.toFixed(2)}${extraReceive}\n` +
-      `📱 <b>Account:</b> <code>${escapeTelegramHtml(maskAccountNumber(params.accountNumber))}</code>\n` +
-      `📌 <b>Status:</b> ${statusLine}`;
+      `${heading}\n` +
+      `${divider}\n` +
+      `🆔 <b>ইউজার আইডি:</b> <code>${escapeTelegramHtml(maskTelegramId(params.telegramId))}</code>\n` +
+      `💳 <b>পেমেন্ট মাধ্যম:</b> ${escapeTelegramHtml(methodName)}\n` +
+      `💰 <b>টাকার পরিমাণ:</b> <b>৳${params.amountBdt.toFixed(2)}</b>${extraReceive}\n` +
+      `📱 <b>${accountFieldLabel}:</b> <code>${escapeTelegramHtml(maskAccountNumber(params.accountNumber))}</code>\n` +
+      `📌 <b>স্ট্যাটাস:</b> ${statusLine}\n` +
+      `${divider}\n` +
+      `${footerNote}`;
 
     const result = await sendTelegramHtmlMessage({ botToken, chatId, text, appLink });
     if (!result.ok) {
       console.warn('Payment group post failed:', result.description || 'Unknown Telegram error');
-    } else if (result.resolvedChatId && result.resolvedChatId !== settings.paymentGroupChatId) {
+      return false;
+    }
+    if (result.resolvedChatId && result.resolvedChatId !== settings.paymentGroupChatId) {
       // Auto-persist migrated supergroup ID if Telegram upgraded the group
       if (/^-100\d+$/.test(result.resolvedChatId) && settings.paymentGroupChatId !== result.resolvedChatId) {
         await saveAppSettings({ ...settings, paymentGroupChatId: result.resolvedChatId });
       }
     }
+    return true;
   } catch (err) {
     console.warn('Payment group post error:', err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -460,6 +490,8 @@ function loadLocalSettings(): AppSettings {
       channelChatId: sanitizeChatId(parsed.channelChatId).value,
       paymentGroupChatId: sanitizeChatId(parsed.paymentGroupChatId).value,
       globalNotice: typeof parsed.globalNotice === 'string' ? parsed.globalNotice.trim().slice(0, 600) : '',
+      autoPaymentPostsEnabled:
+        typeof parsed.autoPaymentPostsEnabled === 'boolean' ? parsed.autoPaymentPostsEnabled : true,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
     };
   } catch {
@@ -499,6 +531,10 @@ export async function getAppSettings(): Promise<AppSettings> {
             typeof data.global_notice === 'string'
               ? data.global_notice.trim().slice(0, 600)
               : '',
+          autoPaymentPostsEnabled:
+            typeof data.auto_payment_posts_enabled === 'boolean'
+              ? data.auto_payment_posts_enabled
+              : local.autoPaymentPostsEnabled ?? true,
           updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
         };
       }
@@ -531,6 +567,8 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
 
   const globalNotice =
     typeof input.globalNotice === 'string' ? input.globalNotice.trim().slice(0, 600) : '';
+  const autoPaymentPostsEnabled =
+    typeof input.autoPaymentPostsEnabled === 'boolean' ? input.autoPaymentPostsEnabled : true;
   const updatedAt = new Date().toISOString();
   const nextSettings: AppSettings = {
     supportUrl: support.value,
@@ -539,6 +577,7 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
     channelChatId: channelChat.value,
     paymentGroupChatId: paymentChat.value,
     globalNotice,
+    autoPaymentPostsEnabled,
     updatedAt,
   };
 
@@ -556,12 +595,13 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
           channel_chat_id: nextSettings.channelChatId,
           payment_group_chat_id: nextSettings.paymentGroupChatId,
           global_notice: nextSettings.globalNotice,
+          auto_payment_posts_enabled: nextSettings.autoPaymentPostsEnabled,
           updated_at: updatedAt,
         },
         { onConflict: 'id' },
       );
       if (error) {
-        // Fallback if new chat_id columns haven't been added in Supabase yet
+        // Fallback if new columns haven't been added in Supabase yet
         await supabase.from('app_settings').upsert(
           {
             id: 1,
@@ -1862,4 +1902,295 @@ export async function adminProcessWithdrawal(
   }
 
   return { ok: true };
+}
+
+// =====================================================================
+// Admin In-Chat Telegram Broadcast
+// =====================================================================
+
+let activeBroadcastJob: AdminBroadcastJob | null = null;
+
+export function getBroadcastJobStatus(): AdminBroadcastJob | null {
+  return activeBroadcastJob ? { ...activeBroadcastJob } : null;
+}
+
+async function getBroadcastRecipientIds(includeBanned = false): Promise<number[]> {
+  const uniqueIds = new Set<number>();
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const pageSize = 1000;
+    let offset = 0;
+
+    while (true) {
+      let query = supabase
+        .from('users')
+        .select('telegram_id, is_banned')
+        .gt('telegram_id', 0)
+        .order('created_at', { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (!includeBanned) {
+        query = query.eq('is_banned', false);
+      }
+
+      const { data, error } = await query;
+      if (error || !data || data.length === 0) break;
+
+      for (const row of data) {
+        const tgId = Number(row.telegram_id);
+        if (Number.isSafeInteger(tgId) && tgId > 0) {
+          uniqueIds.add(tgId);
+        }
+      }
+
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return Array.from(uniqueIds);
+  }
+
+  const db = loadLocalDb();
+  for (const user of db.users) {
+    if (!includeBanned && user.isBanned) continue;
+    if (Number.isSafeInteger(user.telegramId) && user.telegramId > 0) {
+      uniqueIds.add(user.telegramId);
+    }
+  }
+  return Array.from(uniqueIds);
+}
+
+function buildBroadcastReplyMarkup(params: {
+  includeMiniAppButton: boolean;
+  customButtonText: string;
+  customButtonUrl: string;
+}) {
+  const rows: Array<Array<{ text: string; url?: string; web_app?: { url: string } }>> = [];
+  if (params.customButtonText && params.customButtonUrl) {
+    rows.push([{ text: params.customButtonText, url: params.customButtonUrl }]);
+  }
+  if (params.includeMiniAppButton) {
+    const rawAppUrl = process.env.APP_URL?.trim() || 'https://taskwallet.online';
+    const urlCheck = sanitizeHttpUrl(rawAppUrl);
+    if (urlCheck.ok && urlCheck.value.startsWith('https://')) {
+      rows.push([{ text: '🌿 Leaf | তরু ওপেন করুন', web_app: { url: urlCheck.value } }]);
+    } else {
+      const botUsername = (
+        process.env.TELEGRAM_BOT_USERNAME ||
+        process.env.BOT_USERNAME ||
+        'leaftaru_bot'
+      ).replace(/^@/, '');
+      const miniAppShortName =
+        (process.env.TELEGRAM_MINI_APP_NAME || process.env.MINI_APP_SHORT_NAME || 'onx').replace(
+          /^\/+|\/+$/g,
+          '',
+        ) || 'onx';
+      rows.push([
+        { text: '🌿 Leaf | তরু ওপেন করুন', url: `https://t.me/${botUsername}/${miniAppShortName}` },
+      ]);
+    }
+  }
+  return rows.length > 0 ? { inline_keyboard: rows } : undefined;
+}
+
+async function sendSingleBroadcastDm(params: {
+  botToken: string;
+  chatId: number;
+  htmlText: string;
+  replyMarkup?: { inline_keyboard: Array<Array<{ text: string; url?: string; web_app?: { url: string } }>> };
+}): Promise<{ outcome: 'sent' | 'blocked' | 'failed'; error?: string }> {
+  const attempt = async () => {
+    const res = await fetch(`https://api.telegram.org/bot${params.botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        chat_id: params.chatId,
+        text: params.htmlText,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        ...(params.replyMarkup ? { reply_markup: params.replyMarkup } : {}),
+      }),
+    });
+    return (await res.json()) as {
+      ok?: boolean;
+      error_code?: number;
+      description?: string;
+      parameters?: { retry_after?: number };
+    };
+  };
+
+  try {
+    let data = await attempt();
+    if (!data.ok && data.error_code === 429 && data.parameters?.retry_after) {
+      const waitMs = Math.min(15000, Math.max(1000, data.parameters.retry_after * 1000 + 250));
+      await new Promise((r) => setTimeout(r, waitMs));
+      data = await attempt();
+    }
+
+    if (data.ok) return { outcome: 'sent' };
+
+    const desc = String(data.description || 'Unknown Telegram error');
+    const isBlocked =
+      data.error_code === 403 ||
+      /blocked|deactivated|chat not found|user is deactivated|initiate conversation/i.test(desc);
+    return {
+      outcome: isBlocked ? 'blocked' : 'failed',
+      error: desc,
+    };
+  } catch (err) {
+    return {
+      outcome: 'failed',
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function triggerAdminBroadcast(input: {
+  message: unknown;
+  includeMiniAppButton?: unknown;
+  customButtonText?: unknown;
+  customButtonUrl?: unknown;
+  includeBanned?: unknown;
+  testTelegramId?: unknown;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  testSent?: boolean;
+  job?: AdminBroadcastJob;
+}> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) {
+    return {
+      ok: false,
+      error: 'Server .env-এ TELEGRAM_BOT_TOKEN পাওয়া যায়নি।',
+    };
+  }
+
+  const rawMessage = typeof input.message === 'string' ? input.message.trim() : '';
+  if (!rawMessage) {
+    return { ok: false, error: 'অনুগ্রহ করে ব্রডকাস্ট মেসেজ লিখুন।' };
+  }
+  if (rawMessage.length > 3500) {
+    return { ok: false, error: 'মেসেজ সর্বোচ্চ ৩,৫০০ অক্ষরের মধ্যে হতে হবে।' };
+  }
+
+  const customButtonText =
+    typeof input.customButtonText === 'string' ? input.customButtonText.trim().slice(0, 64) : '';
+  const customButtonUrlCheck = sanitizeHttpUrl(input.customButtonUrl);
+  if (!customButtonUrlCheck.ok) {
+    return { ok: false, error: 'Custom button URL অবশ্যই https:// বা http:// দিয়ে শুরু হতে হবে।' };
+  }
+  if (customButtonText && !customButtonUrlCheck.value) {
+    return { ok: false, error: 'Custom button-এর জন্য একটি বৈধ লিংক দিন।' };
+  }
+  if (!customButtonText && customButtonUrlCheck.value) {
+    return { ok: false, error: 'Custom button-এর জন্য একটি বাটন টেক্সট লিখুন।' };
+  }
+
+  const includeMiniAppButton = input.includeMiniAppButton !== false;
+  const includeBanned = input.includeBanned === true;
+
+  const htmlText =
+    `📢 <b>Leaf | তরু — ঘোষণা</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
+    `${escapeTelegramHtml(rawMessage)}`;
+
+  const replyMarkup = buildBroadcastReplyMarkup({
+    includeMiniAppButton,
+    customButtonText,
+    customButtonUrl: customButtonUrlCheck.value,
+  });
+
+  // Optional single-user Test DM mode
+  if (input.testTelegramId !== undefined && input.testTelegramId !== '' && input.testTelegramId !== null) {
+    const testId = Number(String(input.testTelegramId).trim());
+    if (!Number.isSafeInteger(testId) || testId <= 0) {
+      return { ok: false, error: 'সঠিক Telegram User ID দিন।' };
+    }
+    const single = await sendSingleBroadcastDm({
+      botToken,
+      chatId: testId,
+      htmlText,
+      replyMarkup,
+    });
+    if (single.outcome !== 'sent') {
+      return {
+        ok: false,
+        error: `Test DM failed (${testId}): ${single.error || 'User must start the bot first.'}`,
+      };
+    }
+    return { ok: true, testSent: true };
+  }
+
+  if (activeBroadcastJob?.status === 'running') {
+    return {
+      ok: false,
+      error: 'আগের একটি ব্রডকাস্ট এখনো চলছে। শেষ হওয়া পর্যন্ত অপেক্ষা করুন।',
+    };
+  }
+
+  const recipients = await getBroadcastRecipientIds(includeBanned);
+  if (recipients.length === 0) {
+    return {
+      ok: false,
+      error: 'ব্রডকাস্ট পাঠানোর মতো কোনো Telegram ইউজার পাওয়া যায়নি।',
+    };
+  }
+
+  const job: AdminBroadcastJob = {
+    id: crypto.randomUUID(),
+    status: 'running',
+    total: recipients.length,
+    processed: 0,
+    sent: 0,
+    blocked: 0,
+    failed: 0,
+    startedAt: new Date().toISOString(),
+    messagePreview: rawMessage.slice(0, 120),
+  };
+  activeBroadcastJob = job;
+
+  // Run paced background delivery (~20 msgs/sec) so HTTP returns immediately without timeouts
+  void (async () => {
+    try {
+      const batchSize = 8;
+      for (let i = 0; i < recipients.length; i += batchSize) {
+        const batch = recipients.slice(i, i + batchSize);
+        const results = await Promise.all(
+          batch.map((chatId) =>
+            sendSingleBroadcastDm({
+              botToken,
+              chatId,
+              htmlText,
+              replyMarkup,
+            }),
+          ),
+        );
+
+        for (const r of results) {
+          job.processed += 1;
+          if (r.outcome === 'sent') job.sent += 1;
+          else if (r.outcome === 'blocked') job.blocked += 1;
+          else {
+            job.failed += 1;
+            if (r.error) job.lastError = r.error;
+          }
+        }
+
+        if (i + batchSize < recipients.length) {
+          await new Promise((r) => setTimeout(r, 420));
+        }
+      }
+      job.status = 'completed';
+      job.finishedAt = new Date().toISOString();
+    } catch (err) {
+      job.status = 'failed';
+      job.finishedAt = new Date().toISOString();
+      job.lastError = err instanceof Error ? err.message : 'Broadcast stopped unexpectedly.';
+    }
+  })();
+
+  return { ok: true, job: { ...job } };
 }
