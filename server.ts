@@ -15,6 +15,7 @@ import {
   isSupabaseConfigured,
   performTreeAction,
   saveAppSettings,
+  testPaymentGroupPost,
 } from './server/db.ts';
 import type { WithdrawMethodId } from './shared/types.ts';
 
@@ -481,8 +482,18 @@ async function startServer() {
 
       if (botToken && message?.chat?.id && typeof message?.text === 'string') {
         const text = message.text.trim();
+        const cmd = text.split(/\s+/)[0].toLowerCase();
         const from = message.from;
-        if (text.startsWith('/start')) {
+        if (cmd === '/id' || cmd === '/chatid' || cmd.startsWith('/id@') || cmd.startsWith('/chatid@')) {
+          await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: message.chat.id,
+              text: `🆔 Chat ID: ${message.chat.id}${from?.id ? `\n👤 User ID: ${from.id}` : ''}`,
+            }),
+          });
+        } else if (text.startsWith('/start') && from) {
           const parts = text.split(/\s+/);
           const refParam = parts[1]?.startsWith('ref_') ? parts[1].slice(4) : undefined;
           const data = await ensureUserAndBootstrap({
@@ -723,6 +734,28 @@ async function startServer() {
     } catch (err) {
       console.error('Admin settings error:', err);
       res.status(500).json({ ok: false, error: 'Unable to save settings.' });
+    }
+  });
+
+  app.post('/api/admin/settings/test-payment-group', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    try {
+      const result = await testPaymentGroupPost(
+        req.body?.paymentGroupChatId,
+        req.body?.paymentGroupUrl,
+      );
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      console.error('Test payment group post error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to run test post right now.' });
     }
   });
 

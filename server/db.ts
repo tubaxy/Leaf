@@ -103,11 +103,24 @@ function sanitizeChatId(raw: unknown): { ok: boolean; value: string } {
   return { ok: false, value: '' };
 }
 
-function resolveTelegramChatIdentifier(url: string, explicitChatId?: string): string | null {
+function resolveTelegramChatIdentifier(
+  url: string,
+  explicitChatId?: string,
+  envFallback?: string,
+): string | null {
   const cleanExplicit = sanitizeChatId(explicitChatId).value;
   if (cleanExplicit) return cleanExplicit;
+  const cleanEnv = sanitizeChatId(envFallback).value;
+  if (cleanEnv) return cleanEnv;
   const cleanUrl = url.trim();
   if (!cleanUrl) return null;
+
+  // Support https://t.me/c/1234567890/... private group/channel message links -> -1001234567890
+  const privateMsgMatch = cleanUrl.match(/^https?:\/\/(?:t\.me|telegram\.me)\/c\/(\d{6,16})(?:\/|$)/i);
+  if (privateMsgMatch) {
+    return `-100${privateMsgMatch[1]}`;
+  }
+
   const match = cleanUrl.match(/^https?:\/\/(?:t\.me|telegram\.me)\/([a-zA-Z0-9_]{4,32})\/?(?:\?.*)?$/i);
   if (match) {
     const slug = match[1].toLowerCase();
@@ -116,6 +129,11 @@ function resolveTelegramChatIdentifier(url: string, explicitChatId?: string): st
     }
   }
   return null;
+}
+
+function isPrivateTelegramInviteUrl(url: string): boolean {
+  const clean = url.trim().toLowerCase();
+  return /^https?:\/\/(?:t\.me|telegram\.me)\/(?:\+|joinchat\/)/i.test(clean);
 }
 
 function escapeTelegramHtml(text: string): string {
@@ -183,10 +201,15 @@ async function verifyRequiredChannelsJoined(
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken || telegramId <= 0) return { ok: true };
 
-  const channelChat = resolveTelegramChatIdentifier(settings.channelUrl, settings.channelChatId);
+  const channelChat = resolveTelegramChatIdentifier(
+    settings.channelUrl,
+    settings.channelChatId,
+    process.env.TELEGRAM_CHANNEL_CHAT_ID,
+  );
   const paymentChat = resolveTelegramChatIdentifier(
     settings.paymentGroupUrl,
     settings.paymentGroupChatId,
+    process.env.TELEGRAM_PAYMENT_GROUP_CHAT_ID,
   );
 
   const checks: Array<{ label: string; chatId: string }> = [];
@@ -214,6 +237,52 @@ async function verifyRequiredChannelsJoined(
   return { ok: true };
 }
 
+async function sendTelegramHtmlMessage(params: {
+  botToken: string;
+  chatId: string;
+  text: string;
+  appLink: string;
+}): Promise<{ ok: boolean; resolvedChatId?: string; description?: string }> {
+  const sendOnce = async (targetChatId: string) => {
+    const res = await fetch(`https://api.telegram.org/bot${params.botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(6000),
+      body: JSON.stringify({
+        chat_id: targetChatId,
+        text: params.text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: [[{ text: '🌿 Open Leaf | তরু', url: params.appLink }]],
+        },
+      }),
+    });
+    return (await res.json()) as {
+      ok?: boolean;
+      description?: string;
+      parameters?: { migrate_to_chat_id?: number };
+    };
+  };
+
+  const first = await sendOnce(params.chatId);
+  if (first.ok) {
+    return { ok: true, resolvedChatId: params.chatId };
+  }
+
+  const migratedId = first.parameters?.migrate_to_chat_id;
+  if (migratedId) {
+    const nextChatId = String(migratedId);
+    const second = await sendOnce(nextChatId);
+    if (second.ok) {
+      return { ok: true, resolvedChatId: nextChatId };
+    }
+    return { ok: false, resolvedChatId: nextChatId, description: second.description };
+  }
+
+  return { ok: false, resolvedChatId: params.chatId, description: first.description };
+}
+
 async function postWithdrawalToPaymentGroup(params: {
   userName: string;
   telegramId: number;
@@ -225,19 +294,36 @@ async function postWithdrawalToPaymentGroup(params: {
 }): Promise<void> {
   try {
     const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-    if (!botToken) return;
+    if (!botToken) {
+      console.warn('Payment group post skipped: TELEGRAM_BOT_TOKEN is missing in server .env');
+      return;
+    }
 
     const settings = await getAppSettings();
     const chatId = resolveTelegramChatIdentifier(
       settings.paymentGroupUrl,
       settings.paymentGroupChatId,
+      process.env.TELEGRAM_PAYMENT_GROUP_CHAT_ID,
     );
-    if (!chatId) return;
+    if (!chatId) {
+      console.warn(
+        'Payment group post skipped: Payment Group Chat ID (-100...) is missing.',
+      );
+      return;
+    }
 
     const methodCfg = WITHDRAW_METHODS.find((m) => m.id === params.method);
     const methodName = methodCfg?.name || params.method;
-    const botUsername = (process.env.BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
-    const miniAppShortName = (process.env.MINI_APP_SHORT_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
+    const botUsername = (
+      process.env.TELEGRAM_BOT_USERNAME ||
+      process.env.BOT_USERNAME ||
+      'leaftaru_bot'
+    ).replace(/^@/, '');
+    const miniAppShortName =
+      (process.env.TELEGRAM_MINI_APP_NAME || process.env.MINI_APP_SHORT_NAME || 'onx').replace(
+        /^\/+|\/+$/g,
+        '',
+      ) || 'onx';
     const appLink = `https://t.me/${botUsername}/${miniAppShortName}`;
 
     const isPaid = params.status === 'paid';
@@ -259,26 +345,107 @@ async function postWithdrawalToPaymentGroup(params: {
       `📱 <b>Account:</b> <code>${escapeTelegramHtml(maskAccountNumber(params.accountNumber))}</code>\n` +
       `📌 <b>Status:</b> ${statusLine}`;
 
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(6000),
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-        reply_markup: {
-          inline_keyboard: [[{ text: '🌿 Open Leaf | তরু', url: appLink }]],
-        },
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      console.warn('Payment group post failed:', res.status, body.slice(0, 200));
+    const result = await sendTelegramHtmlMessage({ botToken, chatId, text, appLink });
+    if (!result.ok) {
+      console.warn('Payment group post failed:', result.description || 'Unknown Telegram error');
+    } else if (result.resolvedChatId && result.resolvedChatId !== settings.paymentGroupChatId) {
+      // Auto-persist migrated supergroup ID if Telegram upgraded the group
+      if (/^-100\d+$/.test(result.resolvedChatId) && settings.paymentGroupChatId !== result.resolvedChatId) {
+        await saveAppSettings({ ...settings, paymentGroupChatId: result.resolvedChatId });
+      }
     }
   } catch (err) {
     console.warn('Payment group post error:', err instanceof Error ? err.message : err);
+  }
+}
+
+export async function testPaymentGroupPost(
+  explicitChatId?: unknown,
+  explicitUrl?: unknown,
+): Promise<{ ok: boolean; chatId?: string; error?: string }> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) {
+    return {
+      ok: false,
+      error: 'Server .env-এ TELEGRAM_BOT_TOKEN পাওয়া যায়নি। .env সেট করে pm2 restart দিন।',
+    };
+  }
+
+  const chatCheck = sanitizeChatId(explicitChatId);
+  if (!chatCheck.ok) {
+    return {
+      ok: false,
+      error: 'Payment Group Chat ID অবশ্যই -100... নম্বর অথবা @username হতে হবে।',
+    };
+  }
+  const urlCheck = sanitizeHttpUrl(explicitUrl);
+  if (!urlCheck.ok) {
+    return { ok: false, error: 'Payment Group Link অবশ্যই https:// দিয়ে শুরু হতে হবে।' };
+  }
+
+  const settings = await getAppSettings();
+  const effectiveUrl = urlCheck.value || settings.paymentGroupUrl;
+  const effectiveExplicitId = chatCheck.value || settings.paymentGroupChatId;
+  const chatId = resolveTelegramChatIdentifier(
+    effectiveUrl,
+    effectiveExplicitId,
+    process.env.TELEGRAM_PAYMENT_GROUP_CHAT_ID,
+  );
+
+  if (!chatId) {
+    if (isPrivateTelegramInviteUrl(effectiveUrl)) {
+      return {
+        ok: false,
+        error:
+          'প্রাইভেট ইনভাইট লিংক (t.me/+...) থেকে অটো পোস্ট হয় না। প্রাইভেট গ্রুপে বটকে Admin করে /id লিখুন, তারপর পাওয়া -100... নম্বরটি Payment Group Chat ID ঘরে বসান।',
+      };
+    }
+    return {
+      ok: false,
+      error: 'Payment Group Chat ID বা পাবলিক @username লিংক আগে দিন।',
+    };
+  }
+
+  const botUsername = (
+    process.env.TELEGRAM_BOT_USERNAME ||
+    process.env.BOT_USERNAME ||
+    'leaftaru_bot'
+  ).replace(/^@/, '');
+  const miniAppShortName =
+    (process.env.TELEGRAM_MINI_APP_NAME || process.env.MINI_APP_SHORT_NAME || 'onx').replace(
+      /^\/+|\/+$/g,
+      '',
+    ) || 'onx';
+  const appLink = `https://t.me/${botUsername}/${miniAppShortName}`;
+
+  try {
+    const result = await sendTelegramHtmlMessage({
+      botToken,
+      chatId,
+      appLink,
+      text:
+        `<b>✅ Leaf | তরু Test Post Successful!</b>\n\n` +
+        `এই প্রাইভেট গ্রুপে অটো উইথড্রয়াল পোস্ট সঠিকভাবে কাজ করছে।\n` +
+        `🆔 <b>Chat ID:</b> <code>${escapeTelegramHtml(chatId)}</code>`,
+    });
+
+    if (!result.ok) {
+      return {
+        ok: false,
+        chatId: result.resolvedChatId || chatId,
+        error: `Telegram Error (${result.resolvedChatId || chatId}): ${
+          result.description || 'Could not send message. Make sure the bot is Admin in the group.'
+        }`,
+      };
+    }
+
+    return { ok: true, chatId: result.resolvedChatId || chatId };
+  } catch (err) {
+    return {
+      ok: false,
+      chatId,
+      error: err instanceof Error ? err.message : 'Network error connecting to Telegram API.',
+    };
   }
 }
 
@@ -1115,7 +1282,7 @@ export async function createWithdrawalForUser(
       return { ok: false, error: result?.error || 'Could not process withdrawal.' };
     }
 
-    void postWithdrawalToPaymentGroup({
+    await postWithdrawalToPaymentGroup({
       userName: `${String(userRow.first_name || 'Member')} ${String(userRow.last_name || '')}`.trim(),
       telegramId,
       method,
@@ -1158,7 +1325,7 @@ export async function createWithdrawalForUser(
   });
 
   saveLocalDb(db);
-  void postWithdrawalToPaymentGroup({
+  await postWithdrawalToPaymentGroup({
     userName: `${user.firstName} ${user.lastName}`.trim() || 'Member',
     telegramId: user.telegramId,
     method,
@@ -1652,7 +1819,7 @@ export async function adminProcessWithdrawal(
     }
 
     if (action === 'paid' && u) {
-      void postWithdrawalToPaymentGroup({
+      await postWithdrawalToPaymentGroup({
         userName: `${String(u.first_name || 'Member')} ${String(u.last_name || '')}`.trim(),
         telegramId: Number(u.telegram_id || 0),
         method: w.method as WithdrawMethodId,
@@ -1683,7 +1850,7 @@ export async function adminProcessWithdrawal(
   saveLocalDb(db);
 
   if (action === 'paid' && u) {
-    void postWithdrawalToPaymentGroup({
+    await postWithdrawalToPaymentGroup({
       userName: `${u.firstName} ${u.lastName}`.trim() || 'Member',
       telegramId: u.telegramId,
       method: w.method,

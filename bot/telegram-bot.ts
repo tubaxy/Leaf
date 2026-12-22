@@ -33,20 +33,120 @@ function makeReferralLink(code: string) {
   return `https://t.me/${BOT_USERNAME}/${MINI_APP_SHORT_NAME}?startapp=ref_${code}`;
 }
 
-async function handleUpdate(update: {
+interface TelegramChat {
+  id: number;
+  type?: string;
+  title?: string;
+  username?: string;
+}
+
+interface TelegramMessage {
+  chat: TelegramChat;
+  from?: { id: number; username?: string; first_name?: string; last_name?: string };
+  text?: string;
+  forward_from_chat?: TelegramChat;
+  forward_origin?: { chat?: TelegramChat };
+}
+
+interface TelegramUpdate {
   update_id: number;
-  message?: {
-    chat: { id: number };
-    from?: { id: number; username?: string; first_name?: string; last_name?: string };
-    text?: string;
+  message?: TelegramMessage;
+  channel_post?: TelegramMessage;
+  my_chat_member?: {
+    chat: TelegramChat;
+    from?: { id: number };
+    new_chat_member?: { status?: string };
   };
-}) {
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function handleUpdate(update: TelegramUpdate) {
+  if (update.my_chat_member?.chat) {
+    const chat = update.my_chat_member.chat;
+    const newStatus = update.my_chat_member.new_chat_member?.status || '';
+    if (
+      (chat.type === 'group' || chat.type === 'supergroup' || chat.type === 'channel') &&
+      (newStatus === 'member' || newStatus === 'administrator')
+    ) {
+      const targetId =
+        chat.type === 'channel' && update.my_chat_member.from?.id
+          ? update.my_chat_member.from.id
+          : chat.id;
+      const infoText =
+        `✅ <b>Leaf | তরু Bot Connected!</b>\n\n` +
+        `📌 <b>Name:</b> ${escapeHtml(chat.title || 'Private Chat')}\n` +
+        `🆔 <b>Chat ID:</b> <code>${chat.id}</code>\n` +
+        `📂 <b>Type:</b> ${escapeHtml(chat.type || 'chat')}\n\n` +
+        `Admin Panel → Settings → <b>Channel Chat ID</b> অথবা <b>Payment Group Chat ID</b>-তে উপরের <code>${chat.id}</code> নম্বরটি পেস্ট করুন।`;
+      await tgCall('sendMessage', {
+        chat_id: targetId,
+        text: infoText,
+        parse_mode: 'HTML',
+      });
+    }
+    return;
+  }
+
+  const channelPost = update.channel_post;
+  if (channelPost?.chat && typeof channelPost.text === 'string') {
+    const postCmd = channelPost.text.trim().split(/\s+/)[0].toLowerCase();
+    if (postCmd === '/id' || postCmd === '/chatid' || postCmd.startsWith(`/id@${BOT_USERNAME.toLowerCase()}`)) {
+      await tgCall('sendMessage', {
+        chat_id: channelPost.chat.id,
+        text:
+          `🆔 <b>Channel Chat ID:</b> <code>${channelPost.chat.id}</code>\n` +
+          `📌 <b>Title:</b> ${escapeHtml(channelPost.chat.title || 'Channel')}`,
+        parse_mode: 'HTML',
+      });
+    }
+    return;
+  }
+
   const msg = update.message;
-  if (!msg?.from || !msg.text) return;
+  if (!msg?.from) return;
 
   const chatId = msg.chat.id;
   const from = msg.from;
+  const forwardedChat = msg.forward_origin?.chat || msg.forward_from_chat;
+
+  if (forwardedChat && msg.chat.type === 'private') {
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text:
+        `🆔 <b>Forwarded Chat ID:</b> <code>${forwardedChat.id}</code>\n` +
+        `📌 <b>Name:</b> ${escapeHtml(forwardedChat.title || 'Chat')} (${escapeHtml(
+          forwardedChat.type || 'channel',
+        )})`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
+  if (!msg.text) return;
+
   const text = msg.text.trim();
+  const cmd = text.split(/\s+/)[0].toLowerCase();
+
+  if (
+    cmd === '/id' ||
+    cmd === '/chatid' ||
+    cmd === `/id@${BOT_USERNAME.toLowerCase()}` ||
+    cmd === `/chatid@${BOT_USERNAME.toLowerCase()}`
+  ) {
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text:
+        `🆔 <b>Chat ID:</b> <code>${chatId}</code>\n` +
+        `👤 <b>Your User ID:</b> <code>${from.id}</code>\n` +
+        `📂 <b>Type:</b> ${escapeHtml(msg.chat.type || 'chat')}` +
+        (msg.chat.title ? `\n📌 <b>Title:</b> ${escapeHtml(msg.chat.title)}` : ''),
+      parse_mode: 'HTML',
+    });
+    return;
+  }
 
   if (text.startsWith('/start')) {
     const parts = text.split(/\s+/);
@@ -128,9 +228,13 @@ async function poll() {
   console.log('Leaf | তরু Telegram bot polling started...');
   while (true) {
     try {
-      const data = await tgCall('getUpdates', { offset, timeout: 25 });
+      const data = await tgCall('getUpdates', {
+        offset,
+        timeout: 25,
+        allowed_updates: ['message', 'channel_post', 'my_chat_member'],
+      });
       if (data.ok && Array.isArray(data.result)) {
-        for (const update of data.result) {
+        for (const update of data.result as TelegramUpdate[]) {
           offset = update.update_id + 1;
           await handleUpdate(update);
         }

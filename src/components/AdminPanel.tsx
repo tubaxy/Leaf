@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   Tv,
@@ -95,6 +96,11 @@ export default function AdminPanel() {
     globalNotice: '',
   });
   const [savingSettings, setSavingSettings] = useState(false);
+  const [testingGroupPost, setTestingGroupPost] = useState(false);
+  const [testPostResult, setTestPostResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
@@ -435,6 +441,47 @@ export default function AdminPanel() {
       showToast('error', 'Network error while saving settings.');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleTestPaymentGroup = async () => {
+    setTestingGroupPost(true);
+    setTestPostResult(null);
+    try {
+      const res = await fetch('/api/admin/settings/test-payment-group', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({
+          paymentGroupChatId: settingsForm.paymentGroupChatId || '',
+          paymentGroupUrl: settingsForm.paymentGroupUrl || '',
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        chatId?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        setTestPostResult({
+          ok: false,
+          message: json.error || 'Could not post test message to Payment Group.',
+        });
+        return;
+      }
+      triggerHaptic('success');
+      setTestPostResult({
+        ok: true,
+        message: `Test post sent successfully to ${json.chatId || 'Payment Group'}!`,
+      });
+    } catch {
+      setTestPostResult({
+        ok: false,
+        message: 'Network error while contacting Telegram API.',
+      });
+    } finally {
+      setTestingGroupPost(false);
     }
   };
 
@@ -1159,8 +1206,29 @@ export default function AdminPanel() {
                 </div>
                 <p className="text-[11px] leading-relaxed text-[#506C5B] sm:col-span-2">
                   পাবলিক <span className="font-mono">https://t.me/username</span> লিংক দিলে অটো কাজ করে।
-                  প্রাইভেট চ্যানেল/গ্রুপ হলে বটকে Admin করে এখানে Numeric Chat ID (<span className="font-mono">-100...</span>) দিন।
+                  প্রাইভেট চ্যানেল/গ্রুপ (<span className="font-mono">t.me/+...</span>) হলে বটকে{' '}
+                  <span className="font-semibold text-[#0C2316]">Admin</span> করে গ্রুপে{' '}
+                  <span className="font-mono font-semibold text-[#15803D]">/id</span> লিখুন, তারপর পাওয়া{' '}
+                  <span className="font-mono">-100...</span> Chat ID এখানে বসান।
                 </p>
+
+                {((/^https?:\/\/(?:t\.me|telegram\.me)\/(?:\+|joinchat\/)/i.test(
+                  settingsForm.channelUrl.trim(),
+                ) &&
+                  !settingsForm.channelChatId?.trim()) ||
+                  (/^https?:\/\/(?:t\.me|telegram\.me)\/(?:\+|joinchat\/)/i.test(
+                    settingsForm.paymentGroupUrl.trim(),
+                  ) &&
+                    !settingsForm.paymentGroupChatId?.trim())) && (
+                  <div className="flex items-start gap-2 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] px-3 py-2.5 text-[11px] leading-relaxed text-[#92400E] sm:col-span-2">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                    <span>
+                      আপনার লিংকটি প্রাইভেট ইনভাইট লিংক (<span className="font-mono">t.me/+...</span>)।
+                      পাশের <span className="font-bold">Chat ID (-100...)</span> ঘরটি ফাঁকা রাখলে প্রাইভেট
+                      গ্রুপে অটো পোস্ট বা মেম্বার চেক হবে না।
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1189,23 +1257,61 @@ export default function AdminPanel() {
                 />
               </div>
 
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="leaf-btn-primary flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60 sm:w-auto sm:px-6"
-              >
-                {savingSettings ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <Save className="h-4 w-4" />
-                    Save Settings
-                  </>
-                )}
-              </button>
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="leaf-btn-primary flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60 sm:w-auto sm:px-6"
+                >
+                  {savingSettings ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-4 w-4" />
+                      Save Settings
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={testingGroupPost}
+                  onClick={() => void handleTestPaymentGroup()}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#CBE6D0] bg-[#F4FAF5] px-5 text-sm font-bold text-[#0F766E] transition-colors hover:bg-[#E7F5EA] disabled:opacity-60 sm:w-auto"
+                >
+                  {testingGroupPost ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Testing Post...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      Test Payment Group Post
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {testPostResult && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                    testPostResult.ok
+                      ? 'border-[#BCE2C5] bg-[#EDF9F0] text-[#15803D]'
+                      : 'border-[#F3CCCC] bg-[#FFF5F5] text-[#B91C1C]'
+                  }`}
+                >
+                  {testPostResult.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  )}
+                  <span className="break-words">{testPostResult.message}</span>
+                </div>
+              )}
             </form>
           </section>
         )}
