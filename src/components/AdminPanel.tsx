@@ -9,11 +9,14 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Gift,
   Headphones,
   Loader2,
   LogOut,
   Megaphone,
   MessageCircle,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Save,
@@ -21,6 +24,8 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Sparkles,
+  Trash2,
   Tv,
   Users,
   Wallet,
@@ -32,6 +37,7 @@ import {
   type AdminOverviewPayload,
   type AdminUserRow,
   type AppSettings,
+  type GiftCodeItem,
   type WithdrawMethodId,
 } from '../../shared/types.ts';
 import { getTelegramInitData, initTelegramWebApp, triggerHaptic } from '../lib/telegram.ts';
@@ -39,7 +45,7 @@ import { LeafLogo } from './LeafLogo.tsx';
 import { AmbientLeafBackdrop } from './LeafCardEffects.tsx';
 import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
-type AdminTab = 'users' | 'withdrawals' | 'broadcast' | 'settings';
+type AdminTab = 'users' | 'withdrawals' | 'broadcast' | 'giftcodes' | 'settings';
 
 interface SessionResponse {
   authenticated: boolean;
@@ -117,6 +123,12 @@ export default function AdminPanel() {
     ok: boolean;
     text: string;
   } | null>(null);
+
+  const [giftCodeInput, setGiftCodeInput] = useState('');
+  const [giftRewardInput, setGiftRewardInput] = useState('10');
+  const [giftMaxClaimsInput, setGiftMaxClaimsInput] = useState('20');
+  const [creatingGiftCode, setCreatingGiftCode] = useState(false);
+  const [busyGiftCodeId, setBusyGiftCodeId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
@@ -649,6 +661,143 @@ export default function AdminPanel() {
     }
   };
 
+  const handleGenerateGiftCode = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 5; i++) {
+      suffix += chars[Math.floor(Math.random() * chars.length)];
+    }
+    setGiftCodeInput(`LEAF${suffix}`);
+    triggerHaptic('light');
+  };
+
+  const handleCreateGiftCode = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanCode = giftCodeInput.trim().toUpperCase();
+    const rewardBdt = Number(giftRewardInput);
+    const maxClaims = Math.floor(Number(giftMaxClaimsInput));
+
+    if (!cleanCode) {
+      showToast('error', 'অনুগ্রহ করে গিফট কোড লিখুন।');
+      return;
+    }
+    if (!Number.isFinite(rewardBdt) || rewardBdt < 0.1 || rewardBdt > 10000) {
+      showToast('error', 'প্রতি জন কত টাকা পাবে তা সঠিকভাবে লিখুন (৳0.10 – ৳10,000)।');
+      return;
+    }
+    if (!Number.isFinite(maxClaims) || maxClaims < 1 || maxClaims > 100000) {
+      showToast('error', 'কতজন পাবে তা সঠিকভাবে লিখুন (১ – ১,০০,০০০)।');
+      return;
+    }
+
+    setCreatingGiftCode(true);
+    try {
+      const res = await fetch('/api/admin/gift-codes', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ code: cleanCode, rewardBdt, maxClaims }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        giftCode?: GiftCodeItem;
+      };
+      if (!res.ok || !json.ok || !json.giftCode) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not create gift code.');
+        return;
+      }
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              giftCodes: [json.giftCode!, ...(prev.giftCodes || [])],
+            }
+          : prev,
+      );
+      setGiftCodeInput('');
+      triggerHaptic('success');
+      showToast('success', `Gift Code "${json.giftCode.code}" created!`);
+    } catch {
+      showToast('error', 'Network error while creating gift code.');
+    } finally {
+      setCreatingGiftCode(false);
+    }
+  };
+
+  const handleToggleGiftCode = async (item: GiftCodeItem) => {
+    setBusyGiftCodeId(item.id);
+    try {
+      const res = await fetch(`/api/admin/gift-codes/${encodeURIComponent(item.id)}/toggle`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ isActive: !item.isActive }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        giftCode?: GiftCodeItem;
+      };
+      if (!res.ok || !json.ok || !json.giftCode) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not update gift code.');
+        return;
+      }
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              giftCodes: (prev.giftCodes || []).map((g) =>
+                g.id === json.giftCode!.id ? json.giftCode! : g,
+              ),
+            }
+          : prev,
+      );
+      triggerHaptic('success');
+      showToast(
+        'success',
+        json.giftCode.isActive ? `${item.code} resumed.` : `${item.code} paused.`,
+      );
+    } catch {
+      showToast('error', 'Network error while updating gift code.');
+    } finally {
+      setBusyGiftCodeId(null);
+    }
+  };
+
+  const handleDeleteGiftCode = async (item: GiftCodeItem) => {
+    setBusyGiftCodeId(item.id);
+    try {
+      const res = await fetch(`/api/admin/gift-codes/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: buildHeaders(false),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        triggerHaptic('error');
+        showToast('error', json.error || 'Could not delete gift code.');
+        return;
+      }
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              giftCodes: (prev.giftCodes || []).filter((g) => g.id !== item.id),
+            }
+          : prev,
+      );
+      triggerHaptic('success');
+      showToast('success', `${item.code} deleted.`);
+    } catch {
+      showToast('error', 'Network error while deleting gift code.');
+    } finally {
+      setBusyGiftCodeId(null);
+    }
+  };
+
   if (sessionLoading) {
     return (
       <div className="leaf-canvas-bg flex min-h-screen flex-col items-center justify-center p-6 text-center">
@@ -772,6 +921,7 @@ export default function AdminPanel() {
   };
   const users = overview?.users || [];
   const pendingWithdrawals = overview?.pendingWithdrawals || [];
+  const giftCodes = overview?.giftCodes || [];
 
   return (
     <div className="leaf-canvas-bg relative min-h-screen pb-14 text-[#0C2316]">
@@ -873,7 +1023,7 @@ export default function AdminPanel() {
         </section>
 
         {/* Tab Switcher */}
-        <section className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5 sm:grid-cols-4">
+        <section className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5 sm:grid-cols-5">
           <button
             type="button"
             onClick={() => setTab('users')}
@@ -926,8 +1076,20 @@ export default function AdminPanel() {
           </button>
           <button
             type="button"
-            onClick={() => setTab('settings')}
+            onClick={() => setTab('giftcodes')}
             className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+              tab === 'giftcodes'
+                ? 'leaf-tint-emerald text-white'
+                : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
+            }`}
+          >
+            <Gift className="h-4 w-4" />
+            <span>Gift Codes ({giftCodes.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            className={`col-span-2 flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all sm:col-span-1 ${
               tab === 'settings'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -1523,6 +1685,257 @@ export default function AdminPanel() {
                 </div>
               )}
             </div>
+          </section>
+        )}
+
+        {/* Gift Codes Tab */}
+        {tab === 'giftcodes' && (
+          <section className="space-y-4">
+            <div className="leaf-card p-5 sm:p-6">
+              <div className="flex items-center gap-2.5 border-b border-[#DCECE0] pb-4">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white">
+                  <Gift className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0C2316]">
+                    Create Gift Code (গিফট কোড তৈরি)
+                  </h2>
+                  <p className="text-xs text-[#506C5B]">
+                    কোড, প্রতি জন কত টাকা পাবে এবং সর্বোচ্চ কতজন ক্লেইম করতে পারবে তা সেট করুন।
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleCreateGiftCode} className="mt-5 space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="gift-code-input"
+                      className="mb-1.5 block text-xs font-semibold text-[#0C2316]"
+                    >
+                      Gift Code
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="gift-code-input"
+                        type="text"
+                        maxLength={24}
+                        value={giftCodeInput}
+                        onChange={(e) => setGiftCodeInput(e.target.value.toUpperCase())}
+                        placeholder="e.g. LEAF50"
+                        className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBE6D0] bg-white px-3.5 font-mono text-sm font-bold tracking-wider text-[#0C2316] uppercase outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleGenerateGiftCode}
+                        className="flex h-11 shrink-0 items-center gap-1 rounded-xl border border-[#CBE6D0] bg-[#F4FAF5] px-3 text-xs font-bold text-[#15803D] hover:bg-[#E7F5EA]"
+                        title="Generate random code"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Auto
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="gift-reward-input"
+                      className="mb-1.5 block text-xs font-semibold text-[#0C2316]"
+                    >
+                      Amount Per User (৳ কত টাকা)
+                    </label>
+                    <input
+                      id="gift-reward-input"
+                      type="number"
+                      min="0.1"
+                      max="10000"
+                      step="0.01"
+                      value={giftRewardInput}
+                      onChange={(e) => setGiftRewardInput(e.target.value)}
+                      placeholder="10"
+                      className="h-11 w-full rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-sm font-bold text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="gift-max-claims-input"
+                      className="mb-1.5 block text-xs font-semibold text-[#0C2316]"
+                    >
+                      Max Users (কতজন পাবে)
+                    </label>
+                    <input
+                      id="gift-max-claims-input"
+                      type="number"
+                      min="1"
+                      max="100000"
+                      step="1"
+                      value={giftMaxClaimsInput}
+                      onChange={(e) => setGiftMaxClaimsInput(e.target.value)}
+                      placeholder="20"
+                      className="h-11 w-full rounded-xl border border-[#CBE6D0] bg-white px-3.5 text-sm font-bold text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                    />
+                  </div>
+                </div>
+
+                {Number(giftRewardInput) > 0 && Number(giftMaxClaimsInput) > 0 && (
+                  <div className="rounded-xl border border-[#DCECE0] bg-[#F4FAF5] px-3.5 py-2.5 text-xs font-semibold text-[#0C2316]">
+                    মোট বাজেট: সর্বোচ্চ{' '}
+                    <span className="font-extrabold text-[#15803D]">
+                      {Math.floor(Number(giftMaxClaimsInput))} জন
+                    </span>{' '}
+                    প্রত্যেকে{' '}
+                    <span className="font-extrabold text-[#15803D]">
+                      ৳{Number(giftRewardInput).toFixed(2)}
+                    </span>{' '}
+                    করে মোট{' '}
+                    <span className="font-extrabold text-[#B45309]">
+                      ৳{(Math.floor(Number(giftMaxClaimsInput)) * Number(giftRewardInput)).toFixed(2)}
+                    </span>{' '}
+                    পাবে।
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={creatingGiftCode}
+                  className="leaf-btn-primary flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60 sm:w-auto sm:px-6"
+                >
+                  {creatingGiftCode ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Creating...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4" />
+                      Create Gift Code
+                    </>
+                  )}
+                </button>
+              </form>
+            </div>
+
+            {giftCodes.length === 0 ? (
+              <div className="leaf-card-soft p-10 text-center">
+                <Gift className="mx-auto h-9 w-9 text-[#96B8A0]" />
+                <p className="mt-2 text-sm font-bold text-[#0C2316]">No gift codes yet</p>
+                <p className="mt-1 text-xs text-[#506C5B]">
+                  Create a gift code above and share it in your Telegram channel or broadcast!
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {giftCodes.map((gc) => {
+                  const isBusy = busyGiftCodeId === gc.id;
+                  const isFull = gc.claimedCount >= gc.maxClaims;
+                  const pct =
+                    gc.maxClaims > 0
+                      ? Math.min(100, Math.round((gc.claimedCount / gc.maxClaims) * 100))
+                      : 0;
+                  const copyKey = `gift-${gc.id}`;
+
+                  return (
+                    <div key={gc.id} className="leaf-card p-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-2.5 py-1 font-mono text-sm font-black tracking-wider text-[#B45309]">
+                              {gc.code}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyAccount(copyKey, gc.code)}
+                              className="flex h-7 items-center gap-1 rounded-lg border border-[#CBE6D0] bg-[#F4FAF5] px-2 text-[11px] font-bold text-[#15803D] hover:bg-[#E7F5EA]"
+                            >
+                              {copiedId === copyKey ? (
+                                <>
+                                  <Check className="h-3 w-3" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                isFull
+                                  ? 'bg-[#E5E7EB] text-[#374151]'
+                                  : gc.isActive
+                                    ? 'bg-[#E6F6EA] text-[#15803D]'
+                                    : 'bg-[#FEF3C7] text-[#B45309]'
+                              }`}
+                            >
+                              {isFull ? 'Completed' : gc.isActive ? 'Active' : 'Paused'}
+                            </span>
+                          </div>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#506C5B]">
+                            <span>
+                              Per user:{' '}
+                              <strong className="font-extrabold text-[#15803D]">
+                                ৳{gc.rewardBdt.toFixed(2)}
+                              </strong>
+                            </span>
+                            <span className="tabular-nums">
+                              Claimed:{' '}
+                              <strong className="font-extrabold text-[#0C2316]">
+                                {gc.claimedCount} / {gc.maxClaims}
+                              </strong>
+                            </span>
+                            <span>{formatDateTime(gc.createdAt)}</span>
+                          </div>
+
+                          <div className="mt-2 h-2 w-full max-w-sm overflow-hidden rounded-full bg-[#E6F4E9]">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#16A34A] to-[#F59E0B] transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleGiftCode(gc)}
+                            className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors disabled:opacity-60 ${
+                              gc.isActive
+                                ? 'border-[#F3D8A8] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]'
+                                : 'border-[#BFE3C6] bg-[#EBF7EE] text-[#15803D] hover:bg-[#DCF1E1]'
+                            }`}
+                          >
+                            {gc.isActive ? (
+                              <>
+                                <Pause className="h-3.5 w-3.5" />
+                                Pause
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3.5 w-3.5" />
+                                Resume
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteGiftCode(gc)}
+                            className="flex h-9 items-center gap-1.5 rounded-xl border border-[#F3CCCC] bg-[#FFF5F5] px-3 text-xs font-bold text-[#B91C1C] transition-colors hover:bg-[#FEE8E8] disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
 

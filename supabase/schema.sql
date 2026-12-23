@@ -322,3 +322,89 @@ drop policy if exists "Allow public read active tasks" on public.tasks;
 create policy "Allow public read active tasks"
   on public.tasks for select
   using (is_active = true);
+
+-- =====================================================================
+-- 7. Gift Codes & Atomic Redemption RPC
+-- =====================================================================
+create table if not exists public.gift_codes (
+  id uuid primary key default gen_random_uuid(),
+  code text unique not null,
+  reward_bdt numeric(10,2) not null check (reward_bdt > 0),
+  max_claims integer not null check (max_claims >= 1),
+  claimed_count integer not null default 0 check (claimed_count >= 0),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_gift_codes_code on public.gift_codes(upper(code));
+
+create table if not exists public.gift_code_claims (
+  id uuid primary key default gen_random_uuid(),
+  gift_code_id uuid not null references public.gift_codes(id) on delete cascade,
+  user_id uuid not null references public.users(id) on delete cascade,
+  reward_bdt numeric(10,2) not null,
+  created_at timestamptz not null default now(),
+  unique (gift_code_id, user_id)
+);
+
+alter table public.gift_codes enable row level security;
+alter table public.gift_code_claims enable row level security;
+
+create or replace function public.redeem_gift_code(
+  p_telegram_id bigint,
+  p_code text
+)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  v_user public.users%rowtype;
+  v_gift public.gift_codes%rowtype;
+begin
+  select * into v_user from public.users where telegram_id = p_telegram_id for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'অ্যাকাউন্ট পাওয়া যায়নি।');
+  end if;
+  if v_user.is_banned then
+    return jsonb_build_object('ok', false, 'error', 'আপনার অ্যাকাউন্ট সাসপেন্ড করা হয়েছে।');
+  end if;
+
+  select * into v_gift from public.gift_codes where upper(code) = upper(trim(p_code)) for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'গিফট কোডটি সঠিক নয় বা মেয়াদ শেষ হয়েছে।');
+  end if;
+  if not v_gift.is_active then
+    return jsonb_build_object('ok', false, 'error', 'এই গিফট কোডটি বর্তমানে বন্ধ রয়েছে।');
+  end if;
+  if exists (
+    select 1 from public.gift_code_claims
+    where gift_code_id = v_gift.id and user_id = v_user.id
+  ) then
+    return jsonb_build_object('ok', false, 'error', 'আপনি ইতিমধ্যে এই গিফট কোডটি ব্যবহার করেছেন!');
+  end if;
+  if v_gift.claimed_count >= v_gift.max_claims then
+    return jsonb_build_object('ok', false, 'error', 'দুঃখিত! এই গিফট কোডের লিমিট শেষ হয়ে গেছে।');
+  end if;
+
+  insert into public.gift_code_claims(gift_code_id, user_id, reward_bdt)
+  values (v_gift.id, v_user.id, v_gift.reward_bdt);
+
+  update public.gift_codes
+  set claimed_count = claimed_count + 1
+  where id = v_gift.id;
+
+  update public.users
+  set balance_bdt = balance_bdt + v_gift.reward_bdt,
+      total_earned_bdt = total_earned_bdt + v_gift.reward_bdt,
+      updated_at = now()
+  where id = v_user.id;
+
+  return jsonb_build_object(
+    'ok', true,
+    'code', v_gift.code,
+    'reward_bdt', v_gift.reward_bdt
+  );
+end;
+$$;
+

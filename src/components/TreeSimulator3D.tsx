@@ -5,7 +5,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import type { TreeBirdPhase } from '../../shared/types.ts';
 import { LeafLogo } from './LeafLogo.tsx';
+import { createTreeBirdAndNest, type BirdNestRig } from './treeBirdBuilder.ts';
 import {
   createCinematicSkyMaterial,
   createDustMoteMaterial,
@@ -23,6 +25,10 @@ interface TreeSimulator3DProps {
   fullscreen?: boolean;
   showControls?: boolean;
   minimal?: boolean;
+  birdPhase?: TreeBirdPhase;
+  isHatching?: boolean;
+  isBoxOpening?: boolean;
+  onTapBirdNest?: () => void;
   onTapScene?: () => void;
 }
 
@@ -35,6 +41,8 @@ const _euler = new THREE.Euler();
 const _vec3 = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
+const _raycaster = new THREE.Raycaster();
+const _pointerNdc = new THREE.Vector2();
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -84,10 +92,19 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
   stage = 4,
   compact = false,
   fullscreen = false,
+  birdPhase = 'egg_ready',
+  isHatching = false,
+  isBoxOpening = false,
+  onTapBirdNest,
   onTapScene,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const onTapRef = useRef(onTapScene);
+  const onTapBirdNestRef = useRef(onTapBirdNest);
+  const birdPhaseRef = useRef<TreeBirdPhase>(birdPhase);
+  const isHatchingRef = useRef<boolean>(isHatching);
+  const isBoxOpeningRef = useRef<boolean>(isBoxOpening);
+  const birdRigRef = useRef<BirdNestRig | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [loadProgress, setLoadProgress] = useState(4);
   const [loadLabel, setLoadLabel] = useState('Initializing scene...');
@@ -96,6 +113,23 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
   useEffect(() => {
     onTapRef.current = onTapScene;
   }, [onTapScene]);
+
+  useEffect(() => {
+    onTapBirdNestRef.current = onTapBirdNest;
+  }, [onTapBirdNest]);
+
+  useEffect(() => {
+    birdPhaseRef.current = birdPhase;
+    birdRigRef.current?.updatePhase(birdPhase);
+  }, [birdPhase]);
+
+  useEffect(() => {
+    isHatchingRef.current = isHatching;
+  }, [isHatching]);
+
+  useEffect(() => {
+    isBoxOpeningRef.current = isBoxOpening;
+  }, [isBoxOpening]);
 
   const targetScaleRef = useRef(STAGE_SCALES[Math.min(4, Math.max(0, stage - 1))] || 1.0);
   useEffect(() => {
@@ -173,10 +207,13 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
         return;
       }
 
-      // Tap vs orbit drag detection
+      // Tap vs orbit drag detection (with raycast check on bird nest / egg / mystery box)
       let downX = 0;
       let downY = 0;
       let downTime = 0;
+      let activeCamera: THREE.PerspectiveCamera | null = null;
+      let activeNestHitMesh: THREE.Mesh | null = null;
+
       const handlePointerDown = (e: PointerEvent) => {
         downX = e.clientX;
         downY = e.clientY;
@@ -186,6 +223,19 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
         const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
         const elapsed = performance.now() - downTime;
         if (dist < 10 && elapsed < 380) {
+          if (activeCamera && activeNestHitMesh) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            _pointerNdc.set(
+              ((e.clientX - rect.left) / rect.width) * 2 - 1,
+              -((e.clientY - rect.top) / rect.height) * 2 + 1,
+            );
+            _raycaster.setFromCamera(_pointerNdc, activeCamera);
+            const hits = _raycaster.intersectObject(activeNestHitMesh, false);
+            if (hits.length > 0) {
+              onTapBirdNestRef.current?.();
+              return;
+            }
+          }
           onTapRef.current?.();
         }
       };
@@ -218,6 +268,7 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
       // Cinematic low-angle hero lens framing the ancient tree against the sun
       const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 180);
       camera.position.set(-4.2, 2.55, 8.6);
+      activeCamera = camera;
 
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.target.set(0, 2.85, 0);
@@ -575,6 +626,8 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
         { y: 3.25, a: 5.85, reach: 1.75, lift: 1.48, r: 0.105 },
       ];
 
+      let birdNestAnchor = new THREE.Vector3(-0.45, 3.12, 1.32);
+
       primaryBranches.forEach((b, idx) => {
         const start = new THREE.Vector3(Math.cos(b.a) * 0.08, b.y, Math.sin(b.a) * 0.08);
         const q1 = new THREE.Vector3(
@@ -600,6 +653,10 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
         bMesh.receiveShadow = true;
         treeGroup.add(bMesh);
         disposableGeos.push(bGeo);
+
+        if (idx === 2) {
+          birdNestAnchor = bCurve.getPointAt(0.56).add(new THREE.Vector3(0, 0.085, 0));
+        }
 
         crownNodes.push({ pos: end.clone().add(new THREE.Vector3(0, 0.22, 0)), radius: 1.3 });
 
@@ -627,6 +684,18 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
           crownNodes.push({ pos: subEnd.clone().add(new THREE.Vector3(0, 0.14, 0)), radius: 1.0 });
         });
       });
+
+      const nestFacingYaw = Math.atan2(-4.2 - birdNestAnchor.x, 8.6 - birdNestAnchor.z);
+      const birdRig = createTreeBirdAndNest({
+        anchor: birdNestAnchor,
+        facingYaw: nestFacingYaw,
+        maxAnisotropy: maxAniso,
+        isSoftwareGl,
+      });
+      birdRig.updatePhase(birdPhaseRef.current);
+      treeGroup.add(birdRig.root);
+      birdRigRef.current = birdRig;
+      activeNestHitMesh = birdRig.hitMesh;
 
       setLoadProgress(90);
       setLoadLabel('Growing foliage & sunlight...');
@@ -934,6 +1003,14 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
         }
         fallingMesh.instanceMatrix.needsUpdate = true;
 
+        birdRig.animate(
+          t,
+          dt,
+          birdPhaseRef.current,
+          isHatchingRef.current,
+          isBoxOpeningRef.current,
+        );
+
         controls.update();
         renderOnce();
 
@@ -961,6 +1038,9 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
       resizeObserver.observe(container);
 
       cleanupFns.push(() => {
+        birdRigRef.current = null;
+        activeNestHitMesh = null;
+        birdRig.dispose();
         renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
         renderer.domElement.removeEventListener('pointerup', handlePointerUp);
         renderer.domElement.removeEventListener('webglcontextlost', onContextLost);

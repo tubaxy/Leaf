@@ -1,4 +1,4 @@
-import type { AppBootstrapPayload, WithdrawMethodId } from '../../shared/types.ts';
+import type { AppBootstrapPayload, TreeBirdState, WithdrawMethodId } from '../../shared/types.ts';
 import { getTelegramInitData } from './telegram.ts';
 
 function headers(): HeadersInit {
@@ -65,3 +65,45 @@ export async function sendTreeAction(
   });
   return await res.json();
 }
+
+export async function hatchBirdEgg(): Promise<{
+  ok: boolean;
+  error?: string;
+  birdState?: TreeBirdState;
+}> {
+  const res = await fetch('/api/tree/bird/hatch', {
+    method: 'POST',
+    headers: headers(),
+  });
+  return await res.json();
+}
+
+export async function claimBirdMysteryBox(): Promise<{
+  ok: boolean;
+  error?: string;
+  rewardBdt?: number;
+  birdState?: TreeBirdState;
+  payload?: AppBootstrapPayload;
+}> {
+  const res = await fetch('/api/tree/bird/claim', {
+    method: 'POST',
+    headers: headers(),
+  });
+  return await res.json();
+}
+
+export async function redeemGiftCode(code: string): Promise<{
+  ok: boolean;
+  error?: string;
+  code?: string;
+  rewardBdt?: number;
+  payload?: AppBootstrapPayload;
+}> {
+  const res = await fetch('/api/gift-codes/redeem', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ code }),
+  });
+  return await res.json();
+}
+

@@ -5,17 +5,24 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
   adminAddUserBalance,
+  adminCreateGiftCode,
+  adminDeleteGiftCode,
   adminProcessWithdrawal,
   adminSetUserBan,
+  adminToggleGiftCode,
   applyReferralCodeForUser,
+  claimBirdMysteryBoxForUser,
   completeTaskForUser,
   createWithdrawalForUser,
   ensureUserAndBootstrap,
   getAdminOverview,
   getBroadcastJobStatus,
+  hatchBirdEggForUser,
   isSupabaseConfigured,
+  listAdminGiftCodes,
   performTreeAction,
   postWithdrawalToPaymentGroup,
+  redeemGiftCodeForUser,
   saveAppSettings,
   testPaymentGroupPost,
   triggerAdminBroadcast,
@@ -450,6 +457,51 @@ async function startServer() {
     }
   });
 
+  app.post('/api/tree/bird/hatch', async (req: Request, res: Response) => {
+    try {
+      const identity = resolveRequestIdentity(req);
+      const result = await hatchBirdEggForUser(identity.telegramId);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Bird egg hatch error:', err);
+      res.status(500).json({ error: 'ডিম ফোটানো যায়নি।' });
+    }
+  });
+
+  app.post('/api/tree/bird/claim', async (req: Request, res: Response) => {
+    try {
+      const identity = resolveRequestIdentity(req);
+      const result = await claimBirdMysteryBoxForUser(identity.telegramId);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Mystery box claim error:', err);
+      res.status(500).json({ error: 'মিস্ট্রি বক্স খোলা যায়নি।' });
+    }
+  });
+
+  app.post('/api/gift-codes/redeem', async (req: Request, res: Response) => {
+    try {
+      const identity = resolveRequestIdentity(req);
+      const result = await redeemGiftCodeForUser(identity.telegramId, req.body?.code);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Gift code redeem error:', err);
+      res.status(500).json({ ok: false, error: 'গিফট কোড ব্যবহার করা যায়নি।' });
+    }
+  });
+
   // Adsgram Server-to-Server (S2S) reward verification callback
   app.get('/api/adsgram/callback', async (req: Request, res: Response) => {
     try {
@@ -829,6 +881,96 @@ async function startServer() {
     } catch (err) {
       console.error('Admin broadcast error:', err);
       res.status(500).json({ ok: false, error: 'Unable to start broadcast.' });
+    }
+  });
+
+  app.get('/api/admin/gift-codes', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    try {
+      const giftCodes = await listAdminGiftCodes();
+      res.json({ ok: true, giftCodes });
+    } catch (err) {
+      console.error('List gift codes error:', err);
+      res.status(500).json({ ok: false, error: 'Failed to load gift codes.' });
+    }
+  });
+
+  app.post('/api/admin/gift-codes', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    try {
+      const result = await adminCreateGiftCode({
+        code: req.body?.code,
+        rewardBdt: req.body?.rewardBdt,
+        maxClaims: req.body?.maxClaims,
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      console.error('Create gift code error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to create gift code.' });
+    }
+  });
+
+  app.post('/api/admin/gift-codes/:id/toggle', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    if (!isSafeEntityId(id)) {
+      res.status(400).json({ ok: false, error: 'Invalid gift code ID.' });
+      return;
+    }
+    if (typeof req.body?.isActive !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'Invalid status flag.' });
+      return;
+    }
+    try {
+      const result = await adminToggleGiftCode(id, req.body.isActive);
+      res.status(result.ok ? 200 : 404).json(result);
+    } catch (err) {
+      console.error('Toggle gift code error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to update gift code.' });
+    }
+  });
+
+  app.delete('/api/admin/gift-codes/:id', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    if (!isTrustedAdminMutationRequest(req, access.usedCookie)) {
+      res.status(403).json({ ok: false, error: 'Forbidden request origin.' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    if (!isSafeEntityId(id)) {
+      res.status(400).json({ ok: false, error: 'Invalid gift code ID.' });
+      return;
+    }
+    try {
+      const result = await adminDeleteGiftCode(id);
+      res.status(result.ok ? 200 : 404).json(result);
+    } catch (err) {
+      console.error('Delete gift code error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to delete gift code.' });
     }
   });
 

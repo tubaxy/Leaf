@@ -94,11 +94,33 @@ export interface AppSettings {
   updatedAt?: string;
 }
 
+export type TreeBirdPhase = 'egg_ready' | 'box_ready' | 'cooldown';
+
+export interface TreeBirdState {
+  phase: TreeBirdPhase;
+  nextEggAt: string;
+  cooldownSecondsRemaining: number;
+  totalHatched: number;
+  lastRewardBdt: number | null;
+  lastOpenedAt: string | null;
+}
+
+export interface GiftCodeItem {
+  id: string;
+  code: string;
+  rewardBdt: number;
+  maxClaims: number;
+  claimedCount: number;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface AppBootstrapPayload {
   user: UserProfile;
   tasks: TaskItem[];
   referrals: ReferralEntry[];
   withdrawals: WithdrawalEntry[];
+  birdState?: TreeBirdState;
   botUsername: string;
   miniAppShortName: string;
   adsgramBlockId: string;
@@ -151,6 +173,7 @@ export interface AdminOverviewPayload {
   users: AdminUserRow[];
   pendingWithdrawals: AdminPendingWithdrawal[];
   settings?: AppSettings;
+  giftCodes?: GiftCodeItem[];
 }
 
 export interface AdminBroadcastJob {

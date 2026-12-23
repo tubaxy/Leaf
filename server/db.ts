@@ -14,9 +14,12 @@ import {
   type AdminUserRow,
   type AppBootstrapPayload,
   type AppSettings,
+  type GiftCodeItem,
   type ReferralEntry,
   type TaskCategory,
   type TaskItem,
+  type TreeBirdPhase,
+  type TreeBirdState,
   type UserProfile,
   type WithdrawMethodId,
   type WithdrawalEntry,
@@ -69,6 +72,9 @@ interface LocalDbSchema {
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'local-db.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'app-settings.json');
+const BIRD_STATES_FILE = path.join(DATA_DIR, 'bird-states.json');
+const GIFT_CODES_FILE = path.join(DATA_DIR, 'gift-codes.json');
+const BIRD_EGG_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours per egg cycle
 
 const EMPTY_APP_SETTINGS: AppSettings = {
   supportUrl: '',
@@ -1007,11 +1013,13 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     }));
 
     const settings = await getAppSettings();
+    const birdState = getBirdStateForUser(user.telegramId);
     return {
       user,
       tasks,
       referrals,
       withdrawals,
+      birdState,
       botUsername,
       miniAppShortName,
       adsgramBlockId,
@@ -1142,11 +1150,13 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     }));
 
   const settings = await getAppSettings();
+  const birdState = getBirdStateForUser(user.telegramId);
   return {
     user,
     tasks,
     referrals,
     withdrawals,
+    birdState,
     botUsername,
     miniAppShortName,
     adsgramBlockId,
@@ -1509,6 +1519,252 @@ export async function performTreeAction(
 }
 
 // =====================================================================
+// Tree Bird 6-Hour Egg + Hatch -> Mystery Box (1..100 BDT, 0.1% 100, Hard)
+// =====================================================================
+
+interface StoredBirdRecord {
+  phase: TreeBirdPhase;
+  nextEggAt: string;
+  totalHatched: number;
+  lastRewardBdt: number | null;
+  lastOpenedAt: string | null;
+}
+
+const birdClaimLocks = new Set<number>();
+
+function loadAllBirdRecords(): Record<string, StoredBirdRecord> {
+  try {
+    if (!fs.existsSync(BIRD_STATES_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(BIRD_STATES_FILE, 'utf8')) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, StoredBirdRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAllBirdRecords(records: Record<string, StoredBirdRecord>): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmp = `${BIRD_STATES_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
+  fs.renameSync(tmp, BIRD_STATES_FILE);
+}
+
+function toPublicBirdState(rec: StoredBirdRecord): TreeBirdState {
+  const now = Date.now();
+  const nextMs = Date.parse(rec.nextEggAt);
+  let phase: TreeBirdPhase = rec.phase;
+  let remainingSec = 0;
+
+  if (phase === 'cooldown') {
+    if (!Number.isFinite(nextMs) || now >= nextMs) {
+      phase = 'egg_ready';
+      remainingSec = 0;
+    } else {
+      remainingSec = Math.max(1, Math.ceil((nextMs - now) / 1000));
+    }
+  }
+
+  return {
+    phase,
+    nextEggAt: phase === 'cooldown' ? rec.nextEggAt : new Date(0).toISOString(),
+    cooldownSecondsRemaining: remainingSec,
+    totalHatched: rec.totalHatched,
+    lastRewardBdt: rec.lastRewardBdt,
+    lastOpenedAt: rec.lastOpenedAt,
+  };
+}
+
+export function getBirdStateForUser(telegramId: number): TreeBirdState {
+  const key = String(telegramId);
+  const all = loadAllBirdRecords();
+  const existing = all[key];
+  if (!existing) {
+    const fresh: StoredBirdRecord = {
+      phase: 'egg_ready',
+      nextEggAt: new Date(0).toISOString(),
+      totalHatched: 0,
+      lastRewardBdt: null,
+      lastOpenedAt: null,
+    };
+    return toPublicBirdState(fresh);
+  }
+  const pub = toPublicBirdState(existing);
+  if (pub.phase === 'egg_ready' && existing.phase === 'cooldown') {
+    all[key] = { ...existing, phase: 'egg_ready', nextEggAt: new Date(0).toISOString() };
+    saveAllBirdRecords(all);
+  }
+  return pub;
+}
+
+/**
+ * Hard 1..10 BDT reward distribution:
+ * - Max cap strictly ৳10 (0.2% jackpot)
+ * - Hard low-skewed curve favoring ৳1–৳2
+ */
+function rollHardMysteryBoxRewardBdt(): number {
+  const slot = crypto.randomInt(0, 10000);
+  if (slot < 20) return 10; // 0.2% chance -> ৳10 max
+  if (slot < 80) return crypto.randomInt(8, 10); // 0.6% -> ৳8..৳9
+  if (slot < 250) return crypto.randomInt(5, 8); // 1.7% -> ৳5..৳7
+  if (slot < 1000) return crypto.randomInt(3, 5); // 7.5% -> ৳3..৳4
+  if (slot < 3200) return 2; // 22.0% -> ৳2
+  return 1; // 68.0% -> ৳1
+}
+
+export async function hatchBirdEggForUser(
+  telegramId: number,
+): Promise<{ ok: boolean; error?: string; birdState?: TreeBirdState }> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: u } = await supabase
+      .from('users')
+      .select('id, is_banned')
+      .eq('telegram_id', telegramId)
+      .maybeSingle();
+    if (!u) return { ok: false, error: 'Account not found.' };
+    if (u.is_banned) return { ok: false, error: 'Your account has been suspended.' };
+  } else {
+    const db = loadLocalDb();
+    const u = db.users.find((row) => row.telegramId === telegramId);
+    if (!u) return { ok: false, error: 'Account not found.' };
+    if (u.isBanned) return { ok: false, error: 'Your account has been suspended.' };
+  }
+
+  const key = String(telegramId);
+  const all = loadAllBirdRecords();
+  const current = all[key] || {
+    phase: 'egg_ready' as TreeBirdPhase,
+    nextEggAt: new Date(0).toISOString(),
+    totalHatched: 0,
+    lastRewardBdt: null,
+    lastOpenedAt: null,
+  };
+  const pub = toPublicBirdState(current);
+
+  if (pub.phase === 'cooldown') {
+    return {
+      ok: false,
+      error: 'পাখি এখনো নতুন ডিম দেয়নি! ১২ ঘণ্টা পূর্ণ হলে ডিম পাবেন।',
+      birdState: pub,
+    };
+  }
+
+  const nextRec: StoredBirdRecord = {
+    ...current,
+    phase: 'box_ready',
+    nextEggAt: new Date(0).toISOString(),
+  };
+  all[key] = nextRec;
+  saveAllBirdRecords(all);
+
+  return { ok: true, birdState: toPublicBirdState(nextRec) };
+}
+
+export async function claimBirdMysteryBoxForUser(telegramId: number): Promise<{
+  ok: boolean;
+  error?: string;
+  rewardBdt?: number;
+  birdState?: TreeBirdState;
+  payload?: AppBootstrapPayload;
+}> {
+  if (birdClaimLocks.has(telegramId)) {
+    return { ok: false, error: 'অপেক্ষা করুন, মিস্ট্রি বক্স খোলা হচ্ছে...' };
+  }
+  birdClaimLocks.add(telegramId);
+
+  try {
+    const key = String(telegramId);
+    const all = loadAllBirdRecords();
+    const current = all[key];
+    const pub = current ? toPublicBirdState(current) : getBirdStateForUser(telegramId);
+
+    if (pub.phase === 'cooldown') {
+      return {
+        ok: false,
+        error: 'পরবর্তী ডিম আসতে এখনো ১২ ঘণ্টার কুলডাউন চলছে।',
+        birdState: pub,
+      };
+    }
+
+    if (pub.phase !== 'box_ready') {
+      return {
+        ok: false,
+        error: 'আগে ডিম ফোটান, তারপর মিস্ট্রি বক্স খুলুন!',
+        birdState: pub,
+      };
+    }
+
+    const rewardBdt = rollHardMysteryBoxRewardBdt();
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabase();
+      const { data: u } = await supabase
+        .from('users')
+        .select('id, is_banned, balance_bdt, total_earned_bdt, tree_xp, tree_stage')
+        .eq('telegram_id', telegramId)
+        .maybeSingle();
+      if (!u) return { ok: false, error: 'Account not found.' };
+      if (u.is_banned) return { ok: false, error: 'Your account has been suspended.' };
+
+      const nextBalance = Number((Number(u.balance_bdt ?? 0) + rewardBdt).toFixed(2));
+      const nextEarned = Number((Number(u.total_earned_bdt ?? 0) + rewardBdt).toFixed(2));
+      const nextXp = Number(u.tree_xp ?? 0) + 20;
+      const nextStage = Math.min(5, Math.max(Number(u.tree_stage ?? 1), 1 + Math.floor(nextXp / 180)));
+
+      const { error: updErr } = await supabase
+        .from('users')
+        .update({
+          balance_bdt: nextBalance,
+          total_earned_bdt: nextEarned,
+          tree_xp: nextXp,
+          tree_stage: nextStage,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', u.id);
+
+      if (updErr) {
+        return { ok: false, error: 'ব্যালেন্স আপডেট করা যায়নি।' };
+      }
+    } else {
+      const db = loadLocalDb();
+      const user = db.users.find((row) => row.telegramId === telegramId);
+      if (!user) return { ok: false, error: 'Account not found.' };
+      if (user.isBanned) return { ok: false, error: 'Your account has been suspended.' };
+
+      user.balanceBdt = Number((user.balanceBdt + rewardBdt).toFixed(2));
+      user.totalEarnedBdt = Number((user.totalEarnedBdt + rewardBdt).toFixed(2));
+      user.treeXp += 20;
+      user.treeStage = Math.min(5, Math.max(user.treeStage, 1 + Math.floor(user.treeXp / 180)));
+      saveLocalDb(db);
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextEggAt = new Date(Date.now() + BIRD_EGG_COOLDOWN_MS).toISOString();
+    const updatedRec: StoredBirdRecord = {
+      phase: 'cooldown',
+      nextEggAt,
+      totalHatched: (current?.totalHatched ?? 0) + 1,
+      lastRewardBdt: rewardBdt,
+      lastOpenedAt: nowIso,
+    };
+    all[key] = updatedRec;
+    saveAllBirdRecords(all);
+
+    const payload = await ensureUserAndBootstrap({ telegramId });
+    return {
+      ok: true,
+      rewardBdt,
+      birdState: toPublicBirdState(updatedRec),
+      payload,
+    };
+  } finally {
+    birdClaimLocks.delete(telegramId);
+  }
+}
+
+// =====================================================================
 // Admin Panel Data & Actions
 // =====================================================================
 
@@ -1625,6 +1881,7 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
       users: (userRows || []).map((r) => mapAdminUserRow(r as Record<string, unknown>)),
       pendingWithdrawals,
       settings,
+      giftCodes: await listAdminGiftCodes(),
     };
   }
 
@@ -1692,6 +1949,7 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
     users,
     pendingWithdrawals,
     settings,
+    giftCodes: await listAdminGiftCodes(),
   };
 }
 
@@ -2194,3 +2452,379 @@ export async function triggerAdminBroadcast(input: {
 
   return { ok: true, job: { ...job } };
 }
+
+// =====================================================================
+// Admin & User Gift Code System (Amount + Max Claimers Limit)
+// =====================================================================
+
+interface StoredGiftCode {
+  id: string;
+  code: string;
+  rewardBdt: number;
+  maxClaims: number;
+  claimedTelegramIds: number[];
+  isActive: boolean;
+  createdAt: string;
+}
+
+let giftCodeQueue: Promise<void> = Promise.resolve();
+
+function withGiftCodeLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = giftCodeQueue.then(fn, fn);
+  giftCodeQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function loadAllGiftCodes(): StoredGiftCode[] {
+  try {
+    if (!fs.existsSync(GIFT_CODES_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(GIFT_CODES_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is StoredGiftCode =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as StoredGiftCode).id === 'string' &&
+        typeof (item as StoredGiftCode).code === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveAllGiftCodes(codes: StoredGiftCode[]): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmp = `${GIFT_CODES_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(codes, null, 2), 'utf8');
+  fs.renameSync(tmp, GIFT_CODES_FILE);
+}
+
+function normalizeGiftCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function isValidGiftCodeFormat(code: string): boolean {
+  return /^[A-Z0-9_-]{3,24}$/.test(code);
+}
+
+function toPublicGiftCode(item: StoredGiftCode): GiftCodeItem {
+  return {
+    id: item.id,
+    code: item.code,
+    rewardBdt: Number(item.rewardBdt),
+    maxClaims: Number(item.maxClaims),
+    claimedCount: Array.isArray(item.claimedTelegramIds) ? item.claimedTelegramIds.length : 0,
+    isActive: Boolean(item.isActive),
+    createdAt: item.createdAt,
+  };
+}
+
+function isMissingSupabaseGiftTable(
+  err: { code?: string; message?: string } | null | undefined,
+): boolean {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    err.code === '42P01' ||
+    err.code === '42883' ||
+    err.code === 'PGRST205' ||
+    err.code === 'PGRST202' ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+function mapSupabaseGiftCode(row: Record<string, unknown>): GiftCodeItem {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    rewardBdt: Number(row.reward_bdt ?? 0),
+    maxClaims: Number(row.max_claims ?? 1),
+    claimedCount: Number(row.claimed_count ?? 0),
+    isActive: Boolean(row.is_active),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export async function listAdminGiftCodes(): Promise<GiftCodeItem[]> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data, error } = await supabase
+      .from('gift_codes')
+      .select('id, code, reward_bdt, max_claims, claimed_count, is_active, created_at')
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (!error && data) {
+      return data.map((r) => mapSupabaseGiftCode(r as Record<string, unknown>));
+    }
+    if (error && !isMissingSupabaseGiftTable(error)) {
+      console.error('Supabase gift_codes list error:', error.message);
+    }
+  }
+
+  return loadAllGiftCodes()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map(toPublicGiftCode);
+}
+
+export async function adminCreateGiftCode(input: {
+  code: unknown;
+  rewardBdt: unknown;
+  maxClaims: unknown;
+}): Promise<{ ok: boolean; error?: string; giftCode?: GiftCodeItem }> {
+  return withGiftCodeLock(async () => {
+    const code = normalizeGiftCode(input.code);
+    if (!isValidGiftCodeFormat(code)) {
+      return {
+        ok: false,
+        error: 'কোডটি ৩–২৪ অক্ষরের ইংরেজি বর্ণ বা সংখ্যা হতে হবে (যেমন: LEAF50)।',
+      };
+    }
+
+    const rewardRaw = Number(input.rewardBdt);
+    const rewardBdt = Number(rewardRaw.toFixed(2));
+    if (!Number.isFinite(rewardBdt) || rewardBdt < 0.1 || rewardBdt > 10000) {
+      return { ok: false, error: 'প্রতি জন ৳0.10 থেকে ৳10,000 এর মধ্যে পরিমাণ দিন।' };
+    }
+
+    const maxClaims = Math.floor(Number(input.maxClaims));
+    if (!Number.isFinite(maxClaims) || maxClaims < 1 || maxClaims > 100000) {
+      return { ok: false, error: 'কতজন পাবে তা ১ থেকে ১,০০,০০০ এর মধ্যে দিন।' };
+    }
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from('gift_codes')
+        .insert({
+          code,
+          reward_bdt: rewardBdt,
+          max_claims: maxClaims,
+          is_active: true,
+        })
+        .select('id, code, reward_bdt, max_claims, claimed_count, is_active, created_at')
+        .single();
+
+      if (!error && data) {
+        return { ok: true, giftCode: mapSupabaseGiftCode(data as Record<string, unknown>) };
+      }
+      if (error && !isMissingSupabaseGiftTable(error)) {
+        if (error.code === '23505') {
+          return { ok: false, error: 'এই নামের গিফট কোড ইতিমধ্যে তৈরি করা আছে।' };
+        }
+        return { ok: false, error: 'গিফট কোড তৈরি করা যায়নি।' };
+      }
+    }
+
+    const all = loadAllGiftCodes();
+    if (all.some((g) => g.code === code)) {
+      return { ok: false, error: 'এই নামের গিফট কোড ইতিমধ্যে তৈরি করা আছে।' };
+    }
+
+    const created: StoredGiftCode = {
+      id: crypto.randomUUID(),
+      code,
+      rewardBdt,
+      maxClaims,
+      claimedTelegramIds: [],
+      isActive: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    all.unshift(created);
+    saveAllGiftCodes(all);
+    return { ok: true, giftCode: toPublicGiftCode(created) };
+  });
+}
+
+export async function adminToggleGiftCode(
+  id: string,
+  isActive: boolean,
+): Promise<{ ok: boolean; error?: string; giftCode?: GiftCodeItem }> {
+  return withGiftCodeLock(async () => {
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from('gift_codes')
+        .update({ is_active: Boolean(isActive) })
+        .eq('id', id)
+        .select('id, code, reward_bdt, max_claims, claimed_count, is_active, created_at')
+        .maybeSingle();
+
+      if (!error) {
+        if (!data) return { ok: false, error: 'Gift code not found.' };
+        return { ok: true, giftCode: mapSupabaseGiftCode(data as Record<string, unknown>) };
+      }
+      if (!isMissingSupabaseGiftTable(error)) {
+        return { ok: false, error: 'Could not update gift code.' };
+      }
+    }
+
+    const all = loadAllGiftCodes();
+    const target = all.find((g) => g.id === id);
+    if (!target) {
+      return { ok: false, error: 'Gift code not found.' };
+    }
+    target.isActive = Boolean(isActive);
+    saveAllGiftCodes(all);
+    return { ok: true, giftCode: toPublicGiftCode(target) };
+  });
+}
+
+export async function adminDeleteGiftCode(
+  id: string,
+): Promise<{ ok: boolean; error?: string }> {
+  return withGiftCodeLock(async () => {
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from('gift_codes')
+        .delete()
+        .eq('id', id)
+        .select('id')
+        .maybeSingle();
+
+      if (!error) {
+        if (!data) return { ok: false, error: 'Gift code not found.' };
+        return { ok: true };
+      }
+      if (!isMissingSupabaseGiftTable(error)) {
+        return { ok: false, error: 'Could not delete gift code.' };
+      }
+    }
+
+    const all = loadAllGiftCodes();
+    const filtered = all.filter((g) => g.id !== id);
+    if (filtered.length === all.length) {
+      return { ok: false, error: 'Gift code not found.' };
+    }
+    saveAllGiftCodes(filtered);
+    return { ok: true };
+  });
+}
+
+export async function redeemGiftCodeForUser(
+  telegramId: number,
+  rawCode: unknown,
+): Promise<{
+  ok: boolean;
+  error?: string;
+  code?: string;
+  rewardBdt?: number;
+  payload?: AppBootstrapPayload;
+}> {
+  return withGiftCodeLock(async () => {
+    const code = normalizeGiftCode(rawCode);
+    if (!isValidGiftCodeFormat(code)) {
+      return { ok: false, error: 'সঠিক গিফট কোড লিখুন (যেমন: LEAF50)।' };
+    }
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.rpc('redeem_gift_code', {
+        p_telegram_id: telegramId,
+        p_code: code,
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const rpcRes = data as { ok?: boolean; error?: string; code?: string; reward_bdt?: number };
+        if (!rpcRes.ok) {
+          return { ok: false, error: rpcRes.error || 'গিফট কোড ব্যবহার করা যায়নি।' };
+        }
+        const payload = await ensureUserAndBootstrap({ telegramId });
+        return {
+          ok: true,
+          code: rpcRes.code || code,
+          rewardBdt: Number(rpcRes.reward_bdt ?? 0),
+          payload,
+        };
+      }
+
+      if (error && !isMissingSupabaseGiftTable(error)) {
+        console.error('Supabase redeem_gift_code RPC error:', error.message);
+        return { ok: false, error: 'গিফট কোড ব্যবহার করা যায়নি।' };
+      }
+    }
+
+    const all = loadAllGiftCodes();
+    const target = all.find((g) => g.code === code);
+    if (!target) {
+      return { ok: false, error: 'গিফট কোডটি সঠিক নয় বা মেয়াদ শেষ হয়েছে।' };
+    }
+    if (!target.isActive) {
+      return { ok: false, error: 'এই গিফট কোডটি বর্তমানে বন্ধ রয়েছে।' };
+    }
+
+    const claimedList = Array.isArray(target.claimedTelegramIds) ? target.claimedTelegramIds : [];
+    if (claimedList.includes(telegramId)) {
+      return { ok: false, error: 'আপনি ইতিমধ্যে এই গিফট কোডটি ব্যবহার করেছেন!' };
+    }
+    if (claimedList.length >= target.maxClaims) {
+      return { ok: false, error: 'দুঃখিত! এই গিফট কোডের লিমিট শেষ হয়ে গেছে।' };
+    }
+
+    const rewardBdt = Number(Number(target.rewardBdt).toFixed(2));
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabase();
+      const { data: u } = await supabase
+        .from('users')
+        .select('id, is_banned, balance_bdt, total_earned_bdt')
+        .eq('telegram_id', telegramId)
+        .maybeSingle();
+
+      if (!u) return { ok: false, error: 'অ্যাকাউন্ট পাওয়া যায়নি।' };
+      if (u.is_banned) return { ok: false, error: 'আপনার অ্যাকাউন্ট সাসপেন্ড করা হয়েছে।' };
+
+      // Reserve claim slot before crediting DB; rollback slot on DB error
+      target.claimedTelegramIds = [...claimedList, telegramId];
+      saveAllGiftCodes(all);
+
+      const newBalance = Number((Number(u.balance_bdt) + rewardBdt).toFixed(2));
+      const newEarned = Number((Number(u.total_earned_bdt) + rewardBdt).toFixed(2));
+      const { error: updErr } = await supabase
+        .from('users')
+        .update({
+          balance_bdt: newBalance,
+          total_earned_bdt: newEarned,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', u.id);
+
+      if (updErr) {
+        target.claimedTelegramIds = claimedList;
+        saveAllGiftCodes(all);
+        return { ok: false, error: 'ব্যালেন্স যোগ করতে সমস্যা হয়েছে, আবার চেষ্টা করুন।' };
+      }
+    } else {
+      const db = loadLocalDb();
+      const user = db.users.find((u) => u.telegramId === telegramId);
+      if (!user) return { ok: false, error: 'অ্যাকাউন্ট পাওয়া যায়নি।' };
+      if (user.isBanned) return { ok: false, error: 'আপনার অ্যাকাউন্ট সাসপেন্ড করা হয়েছে।' };
+
+      target.claimedTelegramIds = [...claimedList, telegramId];
+      saveAllGiftCodes(all);
+
+      user.balanceBdt = Number((user.balanceBdt + rewardBdt).toFixed(2));
+      user.totalEarnedBdt = Number((user.totalEarnedBdt + rewardBdt).toFixed(2));
+      saveLocalDb(db);
+    }
+
+    const payload = await ensureUserAndBootstrap({ telegramId });
+    return {
+      ok: true,
+      code: target.code,
+      rewardBdt,
+      payload,
+    };
+  });
+}
+

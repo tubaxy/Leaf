@@ -4,16 +4,20 @@ import {
   Copy,
   Gift,
   Headphones,
+  Loader2,
   Megaphone,
   MessageCircle,
   Play,
   Share2,
+  Sparkles,
+  Ticket,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
 import {
   buildReferralLink,
   REFERRAL_BONUS_BDT,
+  type AppBootstrapPayload,
   type AppSettings,
   type TabKey,
   type TaskItem,
@@ -21,7 +25,8 @@ import {
 } from '../../shared/types.ts';
 import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
-import { openExternalLink } from '../lib/telegram.ts';
+import { redeemGiftCode } from '../lib/api.ts';
+import { openExternalLink, triggerHaptic } from '../lib/telegram.ts';
 
 interface HomeViewProps {
   user: UserProfile;
@@ -32,6 +37,8 @@ interface HomeViewProps {
   onNavigate: (tab: TabKey) => void;
   onStartTask: (task: TaskItem) => void;
   onShareReferral: () => void;
+  onPayloadUpdate?: (payload: AppBootstrapPayload) => void;
+  onNotify?: (kind: 'success' | 'error', text: string) => void;
 }
 
 function safeHttpUrl(raw?: string): string {
@@ -48,8 +55,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onNavigate,
   onStartTask,
   onShareReferral,
+  onPayloadUpdate,
+  onNotify,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [giftCode, setGiftCode] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftResult, setGiftResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const channelUrl = safeHttpUrl(settings?.channelUrl);
   const paymentGroupUrl = safeHttpUrl(settings?.paymentGroupUrl);
   const supportUrl = safeHttpUrl(settings?.supportUrl);
@@ -68,6 +83,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard unavailable fallback
+    }
+  };
+
+  const handleRedeemGiftCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = giftCode.trim().toUpperCase();
+    if (!cleaned || giftBusy) return;
+    triggerHaptic('light');
+    setGiftBusy(true);
+    setGiftResult(null);
+    try {
+      const res = await redeemGiftCode(cleaned);
+      if (!res.ok) {
+        triggerHaptic('error');
+        const msg = res.error || 'গিফট কোডটি সঠিক নয়।';
+        setGiftResult({ ok: false, text: msg });
+        onNotify?.('error', msg);
+        return;
+      }
+      if (res.payload) onPayloadUpdate?.(res.payload);
+      const bonus = typeof res.rewardBdt === 'number' ? res.rewardBdt : 0;
+      const okMsg = `অভিনন্দন! +৳${bonus.toFixed(2)} গিফট বোনাস যোগ হয়েছে!`;
+      setGiftCode('');
+      setGiftResult({ ok: true, text: okMsg });
+      triggerHaptic('success');
+      onNotify?.('success', okMsg);
+    } catch {
+      triggerHaptic('error');
+      const errMsg = 'নেটওয়ার্ক সমস্যা, আবার চেষ্টা করুন।';
+      setGiftResult({ ok: false, text: errMsg });
+      onNotify?.('error', errMsg);
+    } finally {
+      setGiftBusy(false);
     }
   };
 
@@ -165,6 +213,67 @@ export const HomeView: React.FC<HomeViewProps> = ({
             Watch Video
           </button>
         </div>
+      </section>
+
+      {/* 2.5 Gift Code Redeem Card */}
+      <section className="leaf-card p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white shadow-[0_6px_14px_-6px_rgba(217,119,6,0.55)]">
+              <Ticket className="h-4 w-4" strokeWidth={2.2} />
+            </span>
+            <div>
+              <h2 className="text-sm font-extrabold tracking-tight text-[#0C2316]">
+                গিফট কোড (Gift Code)
+              </h2>
+              <p className="text-[11px] text-[#506C5B]">
+                অফিসিয়াল চ্যানেল থেকে পাওয়া কোড দিয়ে বোনাস নিন
+              </p>
+            </div>
+          </div>
+          <Sparkles className="h-4 w-4 shrink-0 text-[#D97706]" />
+        </div>
+
+        <form onSubmit={handleRedeemGiftCode} className="mt-3 flex items-center gap-2">
+          <input
+            type="text"
+            maxLength={24}
+            value={giftCode}
+            onChange={(e) => {
+              setGiftCode(e.target.value.toUpperCase());
+              if (giftResult) setGiftResult(null);
+            }}
+            placeholder="কোড লিখুন (যেমন: LEAF50)"
+            disabled={giftBusy}
+            className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBE6D0] bg-[#F8FCF9] px-3.5 font-mono text-xs font-bold tracking-wider text-[#0C2316] uppercase outline-none transition-colors focus:border-[#15803D] focus:bg-white focus:ring-2 focus:ring-[#15803D]/15"
+          />
+          <button
+            type="submit"
+            disabled={giftBusy || !giftCode.trim()}
+            className="leaf-btn-primary flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold disabled:opacity-55"
+          >
+            {giftBusy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                চেক হচ্ছে
+              </>
+            ) : (
+              'ক্লেইম'
+            )}
+          </button>
+        </form>
+
+        {giftResult && (
+          <div
+            className={`mt-2.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+              giftResult.ok
+                ? 'border-[#BCE2C5] bg-[#EDF9F0] text-[#15803D]'
+                : 'border-[#F3CCCC] bg-[#FFF5F5] text-[#B91C1C]'
+            }`}
+          >
+            {giftResult.text}
+          </div>
+        )}
       </section>
 
       {/* 3. Premium Emerald-Teal Gradient Refer Box */}

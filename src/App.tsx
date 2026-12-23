@@ -304,6 +304,8 @@ export default function App() {
             onNavigate={setActiveTab}
             onStartTask={handleStartTask}
             onShareReferral={handleShareReferral}
+            onPayloadUpdate={setData}
+            onNotify={showToast}
           />
         )}
 
@@ -318,7 +320,14 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'tree' && <TreeGameView user={data.user} />}
+        {activeTab === 'tree' && (
+          <TreeGameView
+            user={data.user}
+            initialBirdState={data.birdState}
+            onPayloadUpdate={setData}
+            onNotify={showToast}
+          />
+        )}
 
         {activeTab === 'withdraw' && (
           <WithdrawView
