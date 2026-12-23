@@ -45,6 +45,7 @@ export interface TaskItem {
   dailyLimit: number;
   completedToday: number;
   cooldownSeconds: number;
+  nextAvailableAt?: string | null;
   actionUrl: string | null;
   adsgramBlockId: string | null;
 }
@@ -127,6 +128,10 @@ export interface AppBootstrapPayload {
   adsgramTaskBlockId: string;
   referralBonusBdt: number;
   referralJustApplied?: boolean;
+  referralCancelled?: boolean;
+  multiAccountDetected?: boolean;
+  deviceToken?: string;
+  deviceOwnerTelegramId?: number | null;
   isAdmin?: boolean;
   settings?: AppSettings;
 }

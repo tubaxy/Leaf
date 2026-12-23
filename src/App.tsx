@@ -4,9 +4,11 @@ import {
   CheckCircle2,
   Home,
   ListChecks,
+  ShieldAlert,
   Sprout,
   User,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   buildReferralLink,
@@ -54,6 +56,7 @@ export default function App() {
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [adModalTask, setAdModalTask] = useState<TaskItem | null>(null);
+  const [multiAccountDismissed, setMultiAccountDismissed] = useState(false);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const showToast = useCallback((kind: 'success' | 'error', text: string) => {
@@ -72,6 +75,9 @@ export default function App() {
       .then((payload) => {
         setData(payload);
         setError(null);
+        if (payload.multiAccountDetected) {
+          triggerHaptic('error');
+        }
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : 'Unable to load Leaf | তরু.');
@@ -288,6 +294,16 @@ export default function App() {
 
       {/* Main Content */}
       <main className={isTreeView ? 'relative z-10' : 'relative z-10 mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:py-7'}>
+        {!isTreeView && data.multiAccountDetected && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#F5C6C6] bg-[#FEF2F2] p-3.5 text-xs font-semibold text-[#B91C1C] shadow-xs">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
+            <span>
+              {data.referralCancelled
+                ? '⚠️ সতর্কবার্তা: একই ডিভাইস/ব্রাউজারে একাধিক অ্যাকাউন্ট ব্যবহারের কারণে আপনার রেফারেল বাতিল (Cancel) করা হয়েছে।'
+                : '⚠️ সতর্কবার্তা: এই ডিভাইস/ব্রাউজারে আগে থেকেই আরেকটি অ্যাকাউন্ট শনাক্ত হয়েছে। প্রতিটি ডিভাইসে শুধু একটি অ্যাকাউন্ট ব্যবহার করুন।'}
+            </span>
+          </div>
+        )}
         {!isTreeView && data.user.isBanned && (
           <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#F5C6C6] bg-[#FEF2F2] p-3.5 text-xs font-semibold text-[#B91C1C]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -315,8 +331,10 @@ export default function App() {
             busyTaskId={busyTaskId}
             leafStreak={data.user.leafStreak}
             adsgramTaskBlockId={data.adsgramTaskBlockId}
+            settings={data.settings}
             onStartTask={handleStartTask}
             onSponsoredTaskReward={handleSponsoredTaskReward}
+            onNotify={showToast}
           />
         )}
 
@@ -411,7 +429,60 @@ export default function App() {
       {!isTreeView && <SupportWidget settings={data.settings} />}
 
       {/* Global Notice Popup (once every 2 hours on Dashboard) */}
-      {activeTab === 'home' && <GlobalNoticeModal notice={data.settings?.globalNotice} />}
+      {activeTab === 'home' && !data.multiAccountDetected && (
+        <GlobalNoticeModal notice={data.settings?.globalNotice} />
+      )}
+
+      {/* Multi-Account & Referral Cancelled Warning Modal */}
+      {data.multiAccountDetected && !multiAccountDismissed && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-3xl border border-[#FCA5A5] bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#DC2626] ring-1 ring-[#FECACA]">
+                  <ShieldAlert className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#7F1D1D]">
+                    একাধিক অ্যাকাউন্ট সতর্কবার্তা!
+                  </h2>
+                  <p className="text-[11px] font-semibold text-[#B91C1C]">
+                    {data.referralCancelled ? 'রেফারেল বাতিল (Cancelled)' : 'ডিভাইস কুকি শনাক্ত'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMultiAccountDismissed(true)}
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F8FAFC] text-[#64748B]"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3.5 rounded-2xl border border-[#FECACA] bg-[#FFF5F5] p-3.5 text-xs leading-relaxed text-[#7F1D1D]">
+              {data.referralCancelled ? (
+                <>
+                  এই ব্রাউজার / ডিভাইসে আগে থেকেই আরেকটি <b>Leaf | তরু</b> অ্যাকাউন্ট লগইন করা ছিল। একই ডিভাইস থেকে ২–৩টি Telegram অ্যাকাউন্ট দিয়ে রেফার করা সম্পূর্ণ নিষিদ্ধ — তাই আপনার এই রেফারেল বোনাসটি <b>বাতিল (Cancel)</b> করা হয়েছে।
+                </>
+              ) : (
+                <>
+                  এই ব্রাউজার / ডিভাইসে আগে থেকেই আরেকটি <b>Leaf | তরু</b> অ্যাকাউন্টের কুকি পাওয়া গেছে। অনুগ্রহ করে প্রতিটি ডিভাইসে একটি মাত্র অ্যাকাউন্ট ব্যবহার করুন — একাধিক অ্যাকাউন্টে কোনো রেফারেল বোনাস দেওয়া হয় না।
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMultiAccountDismissed(true)}
+              className="mt-4 w-full rounded-xl bg-[#DC2626] py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#B91C1C] active:scale-[0.985] transition-all"
+            >
+              বুঝেছি
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Adsgram Modal */}
       <AdsgramModal

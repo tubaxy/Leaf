@@ -74,7 +74,119 @@ const DATA_FILE = path.join(DATA_DIR, 'local-db.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'app-settings.json');
 const BIRD_STATES_FILE = path.join(DATA_DIR, 'bird-states.json');
 const GIFT_CODES_FILE = path.join(DATA_DIR, 'gift-codes.json');
+const DEVICE_BINDINGS_FILE = path.join(DATA_DIR, 'device-bindings.json');
 const BIRD_EGG_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours per egg cycle
+export const MINI_APP_CTA_TEXT = 'ইনকাম করুন | LEAF 🍃';
+export const DEFAULT_CHANNEL_URL = 'https://t.me/leaftaru';
+
+interface DeviceBindingRecord {
+  ownerTelegramId: number;
+  linkedTelegramIds: number[];
+  blockedReferralAttempts: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function sanitizeDeviceToken(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim();
+  return /^[a-zA-Z0-9_-]{16,80}$/.test(cleaned) ? cleaned : '';
+}
+
+function loadDeviceBindings(): Record<string, DeviceBindingRecord> {
+  try {
+    if (!fs.existsSync(DEVICE_BINDINGS_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(DEVICE_BINDINGS_FILE, 'utf8')) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, DeviceBindingRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDeviceBindings(records: Record<string, DeviceBindingRecord>): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmp = `${DEVICE_BINDINGS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
+  fs.renameSync(tmp, DEVICE_BINDINGS_FILE);
+}
+
+function resolveOrBindBrowserDevice(params: {
+  telegramId: number;
+  incomingToken?: string;
+  claimedOwnerTelegramId?: number;
+  recordBlockedReferral?: boolean;
+}): {
+  deviceToken?: string;
+  deviceOwnerTelegramId: number | null;
+  multiAccountDetected: boolean;
+} {
+  if (!Number.isSafeInteger(params.telegramId) || params.telegramId <= 0) {
+    return {
+      deviceToken: undefined,
+      deviceOwnerTelegramId: null,
+      multiAccountDetected: false,
+    };
+  }
+
+  const all = loadDeviceBindings();
+  const cleanToken = sanitizeDeviceToken(params.incomingToken);
+  const nowIso = new Date().toISOString();
+
+  if (cleanToken && all[cleanToken]) {
+    const rec = all[cleanToken];
+    const ownerId = Number(rec.ownerTelegramId || 0);
+    const linked = Array.isArray(rec.linkedTelegramIds) ? [...rec.linkedTelegramIds] : [];
+    if (!linked.includes(params.telegramId)) {
+      linked.push(params.telegramId);
+    }
+
+    const isMulti = ownerId > 0 && ownerId !== params.telegramId;
+    rec.linkedTelegramIds = linked;
+    rec.updatedAt = nowIso;
+    if (isMulti && params.recordBlockedReferral) {
+      rec.blockedReferralAttempts = Number(rec.blockedReferralAttempts || 0) + 1;
+    }
+    all[cleanToken] = rec;
+    saveDeviceBindings(all);
+
+    return {
+      deviceToken: cleanToken,
+      deviceOwnerTelegramId: ownerId > 0 ? ownerId : params.telegramId,
+      multiAccountDetected: isMulti,
+    };
+  }
+
+  const claimedOwner =
+    params.claimedOwnerTelegramId &&
+    Number.isSafeInteger(params.claimedOwnerTelegramId) &&
+    params.claimedOwnerTelegramId > 0
+      ? params.claimedOwnerTelegramId
+      : 0;
+
+  const isMultiFromClientCookie = claimedOwner > 0 && claimedOwner !== params.telegramId;
+  const effectiveOwner = isMultiFromClientCookie ? claimedOwner : params.telegramId;
+  const newToken = cleanToken || crypto.randomUUID();
+  const linked = isMultiFromClientCookie
+    ? [effectiveOwner, params.telegramId]
+    : [params.telegramId];
+
+  all[newToken] = {
+    ownerTelegramId: effectiveOwner,
+    linkedTelegramIds: linked,
+    blockedReferralAttempts: isMultiFromClientCookie && params.recordBlockedReferral ? 1 : 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  saveDeviceBindings(all);
+
+  return {
+    deviceToken: newToken,
+    deviceOwnerTelegramId: effectiveOwner,
+    multiAccountDetected: isMultiFromClientCookie,
+  };
+}
 
 const EMPTY_APP_SETTINGS: AppSettings = {
   supportUrl: '',
@@ -262,7 +374,7 @@ async function sendTelegramHtmlMessage(params: {
         parse_mode: 'HTML',
         disable_web_page_preview: true,
         reply_markup: {
-          inline_keyboard: [[{ text: '🌿 Leaf | তরু ওপেন করুন', url: params.appLink }]],
+          inline_keyboard: [[{ text: MINI_APP_CTA_TEXT, url: params.appLink }]],
         },
       }),
     });
@@ -344,14 +456,14 @@ export async function postWithdrawalToPaymentGroup(params: {
 
     const isPaid = params.status === 'paid';
     const heading = isPaid
-      ? '🌿 <b>Leaf | তরু — পেমেন্ট সম্পন্ন!</b> ✅'
-      : '🌿 <b>Leaf | তরু — নতুন উইথড্র রিকোয়েস্ট</b> ⏳';
+      ? '🍃 <b>Leaf | তরু — পেমেন্ট সম্পন্ন!</b> ✅'
+      : '🍃 <b>Leaf | তরু — নতুন উইথড্র রিকোয়েস্ট</b> ⏳';
     const statusLine = isPaid
       ? '✅ সফলভাবে পরিশোধিত'
       : '🟡 যাচাই চলমান (পেন্ডিং)';
     const footerNote = isPaid
-      ? '🎉 <i>অভিনন্দন! পেমেন্ট সফলভাবে পাঠানো হয়েছে।</i>'
-      : '⚡ <i>রিকোয়েস্ট গ্রহণ করা হয়েছে — শীঘ্রই পেমেন্ট সম্পন্ন হবে।</i>';
+      ? '🎉 <i>অভিনন্দন! আপনার পেমেন্ট সফলভাবে পাঠানো হয়েছে। নিয়মিত টাস্ক ও অ্যাড দেখে আয় করতে থাকুন!</i>'
+      : '⚡ <i>আপনার রিকোয়েস্ট গ্রহণ করা হয়েছে — ভেরিফিকেশন শেষে শীঘ্রই পেমেন্ট সম্পন্ন হবে।</i>';
 
     const accountFieldLabel =
       params.method === 'telegram_stars'
@@ -369,9 +481,9 @@ export async function postWithdrawalToPaymentGroup(params: {
     const text =
       `${heading}\n` +
       `${divider}\n` +
-      `🆔 <b>ইউজার আইডি:</b> <code>${escapeTelegramHtml(maskTelegramId(params.telegramId))}</code>\n` +
+      `👤 <b>ইউজার আইডি:</b> <code>${escapeTelegramHtml(maskTelegramId(params.telegramId))}</code>\n` +
       `💳 <b>পেমেন্ট মাধ্যম:</b> ${escapeTelegramHtml(methodName)}\n` +
-      `💰 <b>টাকার পরিমাণ:</b> <b>৳${params.amountBdt.toFixed(2)}</b>${extraReceive}\n` +
+      `💵 <b>টাকার পরিমাণ:</b> <b>৳${params.amountBdt.toFixed(2)}</b>${extraReceive}\n` +
       `📱 <b>${accountFieldLabel}:</b> <code>${escapeTelegramHtml(maskAccountNumber(params.accountNumber))}</code>\n` +
       `📌 <b>স্ট্যাটাস:</b> ${statusLine}\n` +
       `${divider}\n` +
@@ -644,6 +756,20 @@ const SEED_TASKS: LocalDbTask[] = [
     isActive: true,
   },
   {
+    id: 'ad-view-special',
+    title: 'Ad View Special',
+    titleBn: 'Ad View Special',
+    description: 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।',
+    category: 'social',
+    rewardBdt: 2.0,
+    dailyLimit: 4,
+    cooldownSeconds: 7 * 60 * 60,
+    actionUrl: 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2',
+    adsgramBlockId: null,
+    sortOrder: 2,
+    isActive: true,
+  },
+  {
     id: 'daily-leaf-checkin',
     title: 'Daily Leaf Check-in',
     titleBn: 'দৈনিক পাতা চেক-ইন',
@@ -757,11 +883,21 @@ function loadLocalDb(): LocalDbSchema {
             dailyLimit: 100,
           };
         }
+        if (t.id === 'ad-view-special' && seed) {
+          return {
+            ...seed,
+          };
+        }
         if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
           return { ...t, title: seed.title, titleBn: seed.titleBn, description: seed.description };
         }
         return t;
       });
+    for (const seed of SEED_TASKS) {
+      if (!sanitizedTasks.some((t) => t.id === seed.id)) {
+        sanitizedTasks.push({ ...seed });
+      }
+    }
     const cleanReferrals = (Array.isArray(parsed.referrals) ? parsed.referrals : []).filter(
       (r) => !String(r.referredUserId || '').startsWith('seed-ref-'),
     );
@@ -830,6 +966,9 @@ export interface TelegramIdentityInput {
   lastName?: string;
   avatarUrl?: string;
   referralCode?: string;
+  deviceToken?: string;
+  claimedDeviceOwnerId?: number;
+  skipDeviceCheck?: boolean;
 }
 
 async function notifyReferrerOnTelegram(
@@ -840,16 +979,27 @@ async function notifyReferrerOnTelegram(
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken || !referrerTelegramId || referrerTelegramId <= 0) return;
   try {
+    const replyMarkup = buildBroadcastReplyMarkup({
+      includeMiniAppButton: true,
+      customButtonText: '',
+      customButtonUrl: '',
+    });
+    const safeName = escapeTelegramHtml(newUserName || 'নতুন বন্ধু');
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: referrerTelegramId,
+        parse_mode: 'HTML',
         text:
-          `🎉 অভিনন্দন! নতুন রেফার সফল হয়েছে!\n\n` +
-          `👤 বন্ধু: ${newUserName || 'New Member'}\n` +
-          `🎁 বোনাস: +৳${REFERRAL_BONUS_BDT.toFixed(2)}\n` +
-          `💰 বর্তমান ব্যালেন্স: ৳${newBalanceBdt.toFixed(2)}`,
+          `🎉 <b>অভিনন্দন! নতুন রেফারেল সফল!</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `👤 <b>নতুন বন্ধু:</b> ${safeName}\n` +
+          `🎁 <b>বোনাস প্রাপ্তি:</b> <b>+৳${REFERRAL_BONUS_BDT.toFixed(2)}</b>\n` +
+          `💰 <b>বর্তমান ব্যালেন্স:</b> <b>৳${newBalanceBdt.toFixed(2)}</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `🍃 <i>আরও বন্ধুদের শেয়ার করুন এবং প্রতি রেফারে ৳${REFERRAL_BONUS_BDT} করে আয় বাড়ান!</i>`,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
     });
   } catch {
@@ -865,6 +1015,25 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   const adsgramBlockId2 = (process.env.ADSGRAM_BLOCK_ID_2 || adsgramBlockId).trim();
   const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933').trim();
   let referralJustApplied = false;
+  let referralCancelled = false;
+  const cleanReferralCode = input.referralCode?.trim() || '';
+
+  const deviceCheck = input.skipDeviceCheck
+    ? {
+        deviceToken: undefined,
+        deviceOwnerTelegramId: null,
+        multiAccountDetected: false,
+      }
+    : resolveOrBindBrowserDevice({
+        telegramId: input.telegramId,
+        incomingToken: input.deviceToken,
+        claimedOwnerTelegramId: input.claimedDeviceOwnerId,
+        recordBlockedReferral: Boolean(cleanReferralCode),
+      });
+
+  if (cleanReferralCode && deviceCheck.multiAccountDetected) {
+    referralCancelled = true;
+  }
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
@@ -880,7 +1049,9 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     }
 
     let userRow = existing;
+    let isNewlyCreatedUser = false;
     if (!userRow) {
+      isNewlyCreatedUser = true;
       const code = makeReferralCode(input.telegramId);
       const { data: inserted, error: insErr } = await supabase
         .from('users')
@@ -899,34 +1070,6 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         throw new Error('Unable to create user profile.');
       }
       userRow = inserted;
-
-      if (input.referralCode) {
-        const { data: refResult } = await supabase.rpc('apply_referral_bonus', {
-          p_referred_user_id: userRow.id,
-          p_referral_code: input.referralCode,
-        });
-        const { data: refreshed } = await supabase
-          .from('users')
-          .select('*')
-          .eq('id', userRow.id)
-          .single();
-        if (refreshed) userRow = refreshed;
-        if (refResult?.ok && userRow.referred_by) {
-          referralJustApplied = true;
-          const { data: referrerRow } = await supabase
-            .from('users')
-            .select('telegram_id, balance_bdt')
-            .eq('id', userRow.referred_by)
-            .maybeSingle();
-          if (referrerRow?.telegram_id) {
-            void notifyReferrerOnTelegram(
-              Number(referrerRow.telegram_id),
-              String(userRow.first_name || 'New Member'),
-              Number(referrerRow.balance_bdt || 0),
-            );
-          }
-        }
-      }
     } else if (input.avatarUrl && userRow.avatar_url !== input.avatarUrl) {
       const { data: updatedAvatar } = await supabase
         .from('users')
@@ -935,6 +1078,49 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         .select('*')
         .maybeSingle();
       if (updatedAvatar) userRow = updatedAvatar;
+    }
+
+    const createdMs = Date.parse(String(userRow.created_at || ''));
+    const eligibleForFirstMiniAppReferral =
+      isNewlyCreatedUser ||
+      (!userRow.referred_by &&
+        Number(userRow.tasks_completed ?? 0) === 0 &&
+        Number(userRow.ads_watched ?? 0) === 0 &&
+        Number(userRow.total_earned_bdt ?? 0) === 0 &&
+        (!Number.isFinite(createdMs) || Date.now() - createdMs <= 24 * 60 * 60 * 1000));
+
+    if (
+      cleanReferralCode &&
+      !input.skipDeviceCheck &&
+      !deviceCheck.multiAccountDetected &&
+      !userRow.referred_by &&
+      eligibleForFirstMiniAppReferral
+    ) {
+      const { data: refResult } = await supabase.rpc('apply_referral_bonus', {
+        p_referred_user_id: userRow.id,
+        p_referral_code: cleanReferralCode,
+      });
+      const { data: refreshed } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', userRow.id)
+        .single();
+      if (refreshed) userRow = refreshed;
+      if (refResult?.ok && userRow.referred_by) {
+        referralJustApplied = true;
+        const { data: referrerRow } = await supabase
+          .from('users')
+          .select('telegram_id, balance_bdt')
+          .eq('id', userRow.referred_by)
+          .maybeSingle();
+        if (referrerRow?.telegram_id) {
+          void notifyReferrerOnTelegram(
+            Number(referrerRow.telegram_id),
+            String(userRow.first_name || 'New Member'),
+            Number(referrerRow.balance_bdt || 0),
+          );
+        }
+      }
     }
 
     const user = mapSupabaseUser(userRow);
@@ -961,29 +1147,94 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           .limit(30),
       ]);
 
+    let effectiveTaskRows = (taskRows || []) as Array<Record<string, unknown>>;
+    const adViewSeed = SEED_TASKS.find((s) => s.id === 'ad-view-special');
+    if (adViewSeed && !effectiveTaskRows.some((t) => String(t.id) === adViewSeed.id)) {
+      const { error: upsertErr } = await supabase.from('tasks').upsert(
+        {
+          id: adViewSeed.id,
+          title: adViewSeed.title,
+          title_bn: adViewSeed.titleBn,
+          description: adViewSeed.description,
+          category: adViewSeed.category,
+          reward_bdt: adViewSeed.rewardBdt,
+          daily_limit: adViewSeed.dailyLimit,
+          cooldown_seconds: adViewSeed.cooldownSeconds,
+          action_url: adViewSeed.actionUrl,
+          adsgram_block_id: adViewSeed.adsgramBlockId,
+          sort_order: adViewSeed.sortOrder,
+          is_active: true,
+        },
+        { onConflict: 'id' },
+      );
+      if (!upsertErr) {
+        const { data: refreshedTasks } = await supabase
+          .from('tasks')
+          .select('*')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true });
+        if (refreshedTasks) {
+          effectiveTaskRows = refreshedTasks as Array<Record<string, unknown>>;
+        }
+      }
+    }
+
     const counts = new Map<string, number>();
     for (const c of completionRows || []) {
       const id = String(c.task_id);
       counts.set(id, (counts.get(id) || 0) + 1);
     }
 
-    const tasks: TaskItem[] = (taskRows || []).map((t) => ({
-      id: String(t.id),
-      title: String(t.title),
-      titleBn: String(t.title_bn || t.title),
-      description: String(t.description),
-      category: t.category as TaskCategory,
-      rewardBdt: Number(t.reward_bdt),
-      dailyLimit: Number(t.daily_limit),
-      completedToday: counts.get(String(t.id)) || 0,
-      cooldownSeconds: Number(t.cooldown_seconds || 0),
-      actionUrl: t.action_url ? String(t.action_url) : null,
-      adsgramBlockId: t.adsgram_block_id
-        ? String(t.adsgram_block_id)
-        : String(t.id) === 'adsgram-reward-2'
-          ? adsgramBlockId2
-          : adsgramBlockId,
-    }));
+    const cooldownTaskIds = effectiveTaskRows
+      .filter((t) => Number(t.cooldown_seconds || 0) >= 60)
+      .map((t) => String(t.id));
+
+    const latestCompletionMsByTask = new Map<string, number>();
+    if (cooldownTaskIds.length > 0) {
+      const { data: recentCooldownRows } = await supabase
+        .from('task_completions')
+        .select('task_id, created_at')
+        .eq('user_id', user.id)
+        .in('task_id', cooldownTaskIds)
+        .order('created_at', { ascending: false })
+        .limit(20);
+      for (const row of recentCooldownRows || []) {
+        const id = String(row.task_id);
+        const ms = Date.parse(String(row.created_at || ''));
+        if (Number.isFinite(ms) && !latestCompletionMsByTask.has(id)) {
+          latestCompletionMsByTask.set(id, ms);
+        }
+      }
+    }
+
+    const nowMs = Date.now();
+    const tasks: TaskItem[] = effectiveTaskRows.map((t) => {
+      const id = String(t.id);
+      const cooldownSeconds = Number(t.cooldown_seconds || 0);
+      const lastMs = latestCompletionMsByTask.get(id);
+      const nextMs =
+        cooldownSeconds >= 60 && lastMs !== undefined ? lastMs + cooldownSeconds * 1000 : 0;
+      const nextAvailableAt = nextMs > nowMs ? new Date(nextMs).toISOString() : null;
+
+      return {
+        id,
+        title: String(t.title),
+        titleBn: String(t.title_bn || t.title),
+        description: String(t.description),
+        category: t.category as TaskCategory,
+        rewardBdt: Number(t.reward_bdt),
+        dailyLimit: Number(t.daily_limit),
+        completedToday: counts.get(id) || 0,
+        cooldownSeconds,
+        nextAvailableAt,
+        actionUrl: t.action_url ? String(t.action_url) : null,
+        adsgramBlockId: t.adsgram_block_id
+          ? String(t.adsgram_block_id)
+          : id === 'adsgram-reward-2'
+            ? adsgramBlockId2
+            : adsgramBlockId,
+      };
+    });
 
     const referrals: ReferralEntry[] = (refRows || []).map((r) => {
       const joined = (r.referred || {}) as {
@@ -1026,6 +1277,10 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       adsgramTaskBlockId,
       referralBonusBdt: REFERRAL_BONUS_BDT,
       referralJustApplied,
+      referralCancelled,
+      multiAccountDetected: deviceCheck.multiAccountDetected,
+      deviceToken: deviceCheck.deviceToken,
+      deviceOwnerTelegramId: deviceCheck.deviceOwnerTelegramId,
       settings,
     };
   }
@@ -1033,7 +1288,9 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   // Local persistent JSON store fallback (zero mock/sample data)
   const db = loadLocalDb();
   let user = db.users.find((u) => u.telegramId === input.telegramId);
+  let isNewlyCreatedLocal = false;
   if (!user) {
+    isNewlyCreatedLocal = true;
     user = {
       id: crypto.randomUUID(),
       telegramId: input.telegramId,
@@ -1058,66 +1315,99 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       createdAt: new Date().toISOString(),
     };
     db.users.push(user);
-
-    if (input.referralCode) {
-      const referrer = db.users.find(
-        (u) => u.referralCode.toUpperCase() === input.referralCode!.toUpperCase() && u.id !== user!.id,
-      );
-      if (referrer) {
-        user.referredBy = referrer.id;
-        user.balanceBdt = Number((user.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
-        user.totalEarnedBdt = Number((user.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
-        referralJustApplied = true;
-        referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
-        referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
-        referrer.referralCount += 1;
-        referrer.referralEarningsBdt = Number((referrer.referralEarningsBdt + REFERRAL_BONUS_BDT).toFixed(2));
-        void notifyReferrerOnTelegram(referrer.telegramId, user.firstName, referrer.balanceBdt);
-        db.referrals.unshift({
-          id: crypto.randomUUID(),
-          referrerId: referrer.id,
-          referredUserId: user.id,
-          referredName: user.firstName,
-          referredUsername: user.username,
-          referredTelegramId: user.telegramId,
-          bonusBdt: REFERRAL_BONUS_BDT,
-          status: 'credited',
-          createdAt: new Date().toISOString(),
-        });
-      }
-    }
-
     saveLocalDb(db);
   } else if (input.avatarUrl && user.avatarUrl !== input.avatarUrl) {
     user.avatarUrl = input.avatarUrl;
     saveLocalDb(db);
   }
 
-  const today = todayStr();
-  const counts = new Map<string, number>();
-  for (const c of db.completions) {
-    if (c.userId === user.id && c.completedDate === today) {
-      counts.set(c.taskId, (counts.get(c.taskId) || 0) + 1);
+  const localCreatedMs = Date.parse(String(user.createdAt || ''));
+  const eligibleLocalReferral =
+    isNewlyCreatedLocal ||
+    (!user.referredBy &&
+      user.tasksCompleted === 0 &&
+      user.adsWatched === 0 &&
+      user.totalEarnedBdt === 0 &&
+      (!Number.isFinite(localCreatedMs) || Date.now() - localCreatedMs <= 24 * 60 * 60 * 1000));
+
+  if (
+    cleanReferralCode &&
+    !input.skipDeviceCheck &&
+    !deviceCheck.multiAccountDetected &&
+    !user.referredBy &&
+    eligibleLocalReferral
+  ) {
+    const referrer = db.users.find(
+      (u) => u.referralCode.toUpperCase() === cleanReferralCode.toUpperCase() && u.id !== user!.id,
+    );
+    if (referrer) {
+      user.referredBy = referrer.id;
+      user.balanceBdt = Number((user.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
+      user.totalEarnedBdt = Number((user.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
+      referralJustApplied = true;
+      referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
+      referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
+      referrer.referralCount += 1;
+      referrer.referralEarningsBdt = Number((referrer.referralEarningsBdt + REFERRAL_BONUS_BDT).toFixed(2));
+      void notifyReferrerOnTelegram(referrer.telegramId, user.firstName, referrer.balanceBdt);
+      db.referrals.unshift({
+        id: crypto.randomUUID(),
+        referrerId: referrer.id,
+        referredUserId: user.id,
+        referredName: user.firstName,
+        referredUsername: user.username,
+        referredTelegramId: user.telegramId,
+        bonusBdt: REFERRAL_BONUS_BDT,
+        status: 'credited',
+        createdAt: new Date().toISOString(),
+      });
+      saveLocalDb(db);
     }
   }
 
+  const today = todayStr();
+  const counts = new Map<string, number>();
+  const latestCompletionMsByTask = new Map<string, number>();
+  for (const c of db.completions) {
+    if (c.userId !== user.id) continue;
+    if (c.completedDate === today) {
+      counts.set(c.taskId, (counts.get(c.taskId) || 0) + 1);
+    }
+    const ms = Date.parse(c.createdAt || '');
+    if (Number.isFinite(ms)) {
+      const prev = latestCompletionMsByTask.get(c.taskId) || 0;
+      if (ms > prev) latestCompletionMsByTask.set(c.taskId, ms);
+    }
+  }
+
+  const nowMs = Date.now();
   const tasks: TaskItem[] = db.tasks
     .filter((t) => t.isActive)
     .sort((a, b) => a.sortOrder - b.sortOrder)
-    .map((t) => ({
-      id: t.id,
-      title: t.title,
-      titleBn: t.titleBn,
-      description: t.description,
-      category: t.category,
-      rewardBdt: t.rewardBdt,
-      dailyLimit: t.dailyLimit,
-      completedToday: counts.get(t.id) || 0,
-      cooldownSeconds: t.cooldownSeconds,
-      actionUrl: t.actionUrl,
-      adsgramBlockId:
-        t.adsgramBlockId || (t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId),
-    }));
+    .map((t) => {
+      const lastMs = latestCompletionMsByTask.get(t.id);
+      const nextMs =
+        t.cooldownSeconds >= 60 && lastMs !== undefined
+          ? lastMs + t.cooldownSeconds * 1000
+          : 0;
+      const nextAvailableAt = nextMs > nowMs ? new Date(nextMs).toISOString() : null;
+
+      return {
+        id: t.id,
+        title: t.title,
+        titleBn: t.titleBn,
+        description: t.description,
+        category: t.category,
+        rewardBdt: t.rewardBdt,
+        dailyLimit: t.dailyLimit,
+        completedToday: counts.get(t.id) || 0,
+        cooldownSeconds: t.cooldownSeconds,
+        nextAvailableAt,
+        actionUrl: t.actionUrl,
+        adsgramBlockId:
+          t.adsgramBlockId || (t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId),
+      };
+    });
 
   const userMapById = new Map(db.users.map((u) => [u.id, u]));
   const referrals: ReferralEntry[] = db.referrals
@@ -1163,6 +1453,10 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     adsgramTaskBlockId,
     referralBonusBdt: REFERRAL_BONUS_BDT,
     referralJustApplied,
+    referralCancelled,
+    multiAccountDetected: deviceCheck.multiAccountDetected,
+    deviceToken: deviceCheck.deviceToken,
+    deviceOwnerTelegramId: deviceCheck.deviceOwnerTelegramId,
     settings,
   };
 }
@@ -1181,6 +1475,48 @@ export async function completeTaskForUser(
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
     if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
+
+    const adViewSeed = SEED_TASKS.find((s) => s.id === 'ad-view-special');
+    if (adViewSeed && taskId === adViewSeed.id) {
+      await supabase.from('tasks').upsert(
+        {
+          id: adViewSeed.id,
+          title: adViewSeed.title,
+          title_bn: adViewSeed.titleBn,
+          description: adViewSeed.description,
+          category: adViewSeed.category,
+          reward_bdt: adViewSeed.rewardBdt,
+          daily_limit: adViewSeed.dailyLimit,
+          cooldown_seconds: adViewSeed.cooldownSeconds,
+          action_url: adViewSeed.actionUrl,
+          adsgram_block_id: adViewSeed.adsgramBlockId,
+          sort_order: adViewSeed.sortOrder,
+          is_active: true,
+        },
+        { onConflict: 'id' },
+      );
+    }
+
+    const { data: taskRow } = await supabase
+      .from('tasks')
+      .select('cooldown_seconds')
+      .eq('id', taskId)
+      .maybeSingle();
+    const cooldownSeconds = Number(taskRow?.cooldown_seconds || 0);
+    if (cooldownSeconds >= 60) {
+      const { data: latestRow } = await supabase
+        .from('task_completions')
+        .select('created_at')
+        .eq('user_id', userRow.id)
+        .eq('task_id', taskId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const lastMs = latestRow?.created_at ? Date.parse(String(latestRow.created_at)) : 0;
+      if (Number.isFinite(lastMs) && lastMs > 0 && Date.now() - lastMs < cooldownSeconds * 1000) {
+        return { ok: false, error: 'এই টাস্কটি ৭ ঘণ্টা পর আবার পাওয়া যাবে।' };
+      }
+    }
 
     const { data: result, error } = await supabase.rpc('complete_task_and_credit', {
       p_user_id: userRow.id,
@@ -1201,6 +1537,19 @@ export async function completeTaskForUser(
 
   const task = db.tasks.find((t) => t.id === taskId && t.isActive);
   if (!task) return { ok: false, error: 'Task not found.' };
+
+  if (task.cooldownSeconds >= 60) {
+    let latestMs = 0;
+    for (const c of db.completions) {
+      if (c.userId === user.id && c.taskId === taskId) {
+        const ms = Date.parse(c.createdAt || '');
+        if (Number.isFinite(ms) && ms > latestMs) latestMs = ms;
+      }
+    }
+    if (latestMs > 0 && Date.now() - latestMs < task.cooldownSeconds * 1000) {
+      return { ok: false, error: 'এই টাস্কটি ৭ ঘণ্টা পর আবার পাওয়া যাবে।' };
+    }
+  }
 
   const today = todayStr();
   const doneToday = db.completions.filter(
@@ -1391,9 +1740,24 @@ export async function createWithdrawalForUser(
 export async function applyReferralCodeForUser(
   telegramId: number,
   code: string,
+  deviceToken?: string,
+  claimedDeviceOwnerId?: number,
 ): Promise<{ ok: boolean; error?: string; payload?: AppBootstrapPayload }> {
   const cleanCode = code.trim().toUpperCase();
   if (!cleanCode) return { ok: false, error: 'Enter a valid referral code.' };
+
+  const deviceCheck = resolveOrBindBrowserDevice({
+    telegramId,
+    incomingToken: deviceToken,
+    claimedOwnerTelegramId: claimedDeviceOwnerId,
+    recordBlockedReferral: true,
+  });
+  if (deviceCheck.multiAccountDetected) {
+    return {
+      ok: false,
+      error: '⚠️ একই ব্রাউজার/ডিভাইসে একাধিক অ্যাকাউন্ট শনাক্ত হয়েছে — রেফারেল বাতিল করা হয়েছে।',
+    };
+  }
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
@@ -1599,18 +1963,20 @@ export function getBirdStateForUser(telegramId: number): TreeBirdState {
 }
 
 /**
- * Hard 1..10 BDT reward distribution:
- * - Max cap strictly ৳10 (0.2% jackpot)
- * - Hard low-skewed curve favoring ৳1–৳2
+ * Mystery Box ৳1..৳100 reward distribution:
+ * - 0.1% (10 / 10,000) -> ৳50..৳100 jackpot
+ * - 80.0% (8,000 / 10,000) -> ৳1..৳10
+ * - 19.9% (1,990 / 10,000) -> ৳11..৳49
  */
 function rollHardMysteryBoxRewardBdt(): number {
   const slot = crypto.randomInt(0, 10000);
-  if (slot < 20) return 10; // 0.2% chance -> ৳10 max
-  if (slot < 80) return crypto.randomInt(8, 10); // 0.6% -> ৳8..৳9
-  if (slot < 250) return crypto.randomInt(5, 8); // 1.7% -> ৳5..৳7
-  if (slot < 1000) return crypto.randomInt(3, 5); // 7.5% -> ৳3..৳4
-  if (slot < 3200) return 2; // 22.0% -> ৳2
-  return 1; // 68.0% -> ৳1
+  if (slot < 10) return crypto.randomInt(50, 101); // 0.1% -> ৳50..৳100
+  if (slot < 3510) return crypto.randomInt(1, 3); // 35.0% -> ৳1..৳2
+  if (slot < 6010) return crypto.randomInt(3, 6); // 25.0% -> ৳3..৳5
+  if (slot < 8010) return crypto.randomInt(6, 11); // 20.0% -> ৳6..৳10 (Total ৳1..৳10 = 80.0%)
+  if (slot < 9410) return crypto.randomInt(11, 21); // 14.0% -> ৳11..৳20
+  if (slot < 9860) return crypto.randomInt(21, 35); // 4.5% -> ৳21..৳34
+  return crypto.randomInt(35, 50); // 1.4% -> ৳35..৳49
 }
 
 export async function hatchBirdEggForUser(
@@ -2232,7 +2598,7 @@ function buildBroadcastReplyMarkup(params: {
     const rawAppUrl = process.env.APP_URL?.trim() || 'https://taskwallet.online';
     const urlCheck = sanitizeHttpUrl(rawAppUrl);
     if (urlCheck.ok && urlCheck.value.startsWith('https://')) {
-      rows.push([{ text: '🌿 Leaf | তরু ওপেন করুন', web_app: { url: urlCheck.value } }]);
+      rows.push([{ text: MINI_APP_CTA_TEXT, web_app: { url: urlCheck.value } }]);
     } else {
       const botUsername = (
         process.env.TELEGRAM_BOT_USERNAME ||
@@ -2245,7 +2611,7 @@ function buildBroadcastReplyMarkup(params: {
           '',
         ) || 'onx';
       rows.push([
-        { text: '🌿 Leaf | তরু ওপেন করুন', url: `https://t.me/${botUsername}/${miniAppShortName}` },
+        { text: MINI_APP_CTA_TEXT, url: `https://t.me/${botUsername}/${miniAppShortName}` },
       ]);
     }
   }
@@ -2351,9 +2717,11 @@ export async function triggerAdminBroadcast(input: {
   const includeBanned = input.includeBanned === true;
 
   const htmlText =
-    `📢 <b>Leaf | তরু — ঘোষণা</b>\n` +
+    `📢 <b>Leaf | তরু — অফিসিয়াল আপডেট</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `${escapeTelegramHtml(rawMessage)}\n\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
-    `${escapeTelegramHtml(rawMessage)}`;
+    `🍃 <i>প্রতিদিন নিয়মিত অ্যাড ও টাস্ক করে সহজেই আয় করুন!</i>`;
 
   const replyMarkup = buildBroadcastReplyMarkup({
     includeMiniAppButton,

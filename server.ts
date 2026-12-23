@@ -4,6 +4,8 @@ import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
+  DEFAULT_CHANNEL_URL,
+  MINI_APP_CTA_TEXT,
   adminAddUserBalance,
   adminCreateGiftCode,
   adminDeleteGiftCode,
@@ -36,7 +38,9 @@ import type { WithdrawMethodId } from './shared/types.ts';
 const PORT = Number(process.env.PORT || 3000);
 const DEFAULT_PREVIEW_TELEGRAM_ID = 0;
 const ADMIN_COOKIE_NAME = 'leaf_admin_session';
+const DEVICE_COOKIE_NAME = 'leaf_device_id';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const DEVICE_COOKIE_TTL_SEC = 365 * 24 * 60 * 60;
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 const DEFAULT_ADMIN_TELEGRAM_IDS = '7760352532,7360769822';
@@ -344,6 +348,37 @@ function clearAdminSessionCookie(res: Response, req: Request) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+function setBrowserDeviceCookie(res: Response, token: string, req: Request) {
+  const isSecure =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production';
+  const parts = [
+    `${DEVICE_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${DEVICE_COOKIE_TTL_SEC}`,
+  ];
+  if (isSecure) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function resolveBrowserDeviceHeaders(req: Request) {
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[DEVICE_COOKIE_NAME];
+  const headerToken = String(req.headers['x-device-token'] || '').trim();
+  const rawOwnerId = Number(req.headers['x-device-owner-id'] || 0);
+  return {
+    deviceToken: cookieToken || headerToken || undefined,
+    claimedDeviceOwnerId:
+      Number.isSafeInteger(rawOwnerId) && rawOwnerId > 0 ? rawOwnerId : undefined,
+  };
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -352,6 +387,7 @@ async function startServer() {
   app.get('/api/bootstrap', async (req: Request, res: Response) => {
     try {
       const identity = resolveRequestIdentity(req);
+      const deviceCtx = resolveBrowserDeviceHeaders(req);
       const initData = String(req.headers['x-telegram-init-data'] || '');
       const extracted = verifyAndExtractTelegramInitData(initData);
       const isAdmin = Boolean(
@@ -359,7 +395,13 @@ async function startServer() {
           extracted.user &&
           getAdminTelegramIds().has(extracted.user.id),
       );
-      const payload = await ensureUserAndBootstrap(identity);
+      const payload = await ensureUserAndBootstrap({
+        ...identity,
+        ...deviceCtx,
+      });
+      if (payload.deviceToken) {
+        setBrowserDeviceCookie(res, payload.deviceToken, req);
+      }
       res.json({ ...payload, isAdmin });
     } catch (err) {
       console.error('Bootstrap error:', err);
@@ -423,10 +465,16 @@ async function startServer() {
   app.post('/api/referrals/apply', async (req: Request, res: Response) => {
     try {
       const identity = resolveRequestIdentity(req);
+      const deviceCtx = resolveBrowserDeviceHeaders(req);
       const code = String(req.body?.code || '');
-      const result = await applyReferralCodeForUser(identity.telegramId, code);
+      const result = await applyReferralCodeForUser(
+        identity.telegramId,
+        code,
+        deviceCtx.deviceToken,
+        deviceCtx.claimedDeviceOwnerId,
+      );
       if (!result.ok) {
-        res.status(400).json({ error: result.error });
+        res.status(400).json(result);
         return;
       }
       res.json(result);
@@ -560,26 +608,57 @@ async function startServer() {
             username: from.username,
             firstName: from.first_name,
             lastName: from.last_name,
-            referralCode: refParam,
+            skipDeviceCheck: true,
           });
-          const refLine = data.referralJustApplied
-            ? `🎁 রেফারেল বোনাস সফল! আপনার ব্যালেন্সে +৳10.00 যোগ হয়েছে।\n`
+          const channelUrl = data.settings?.channelUrl || DEFAULT_CHANNEL_URL;
+          const escHtml = (val: string) =>
+            val.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const safeName = escHtml(from.first_name || 'বন্ধু');
+          const safeChannel = escHtml(channelUrl);
+          const pendingRefNote = refParam && !data.user.referredBy
+            ? `🎁 <b>রেফারেল বোনাস বাকি!</b> নিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ক্লিক করে Mini App ওপেন করলেই রেফার কনফার্ম হবে।\n\n`
             : '';
+          const launchUrl = refParam
+            ? `${miniAppUrl}${miniAppUrl.includes('?') ? '&' : '?'}ref=${encodeURIComponent(refParam)}`
+            : miniAppUrl;
+          const inviteLink = `https://t.me/${data.botUsername}/${data.miniAppShortName}?startapp=ref_${data.user.referralCode}`;
+
           await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chat_id: message.chat.id,
+              parse_mode: 'HTML',
+              disable_web_page_preview: true,
               text:
-                `স্বাগতম Leaf | তরু তে, ${from.first_name || 'বন্ধু'}!\n\n` +
-                refLine +
-                `ভিডিও অ্যাড ও টাস্ক করে টাকা আয় করুন, প্রতি রেফারে পান ৳10, আর বিকাশ / নগদ / রকেট / উপায় / Binance / Telegram Stars-এ উত্তোলন করুন।`,
+                `🍃 <b>স্বাগতম Leaf | তরু-তে, ${safeName}!</b>\n` +
+                `━━━━━━━━━━━━━━━━━━━━\n\n` +
+                pendingRefNote +
+                `💰 <b>বর্তমান ব্যালেন্স:</b> <b>৳${data.user.balanceBdt.toFixed(2)}</b>\n` +
+                `📺 ভিডিও অ্যাড, টাস্ক ও গাছের মিস্ট্রি বক্স থেকে প্রতিদিন আয় করুন।\n` +
+                `👥 <b>প্রতি সফল রেফারে:</b> <b>৳১০</b> বোনাস\n` +
+                `💳 <b>উত্তোলন:</b> বিকাশ • নগদ • রকেট • উপায় • Binance • Stars\n\n` +
+                `📢 <b>অফিসিয়াল চ্যানেল:</b> ${safeChannel}\n` +
+                `━━━━━━━━━━━━━━━━━━━━\n` +
+                `👇 <i>নিচের বাটনে ট্যাপ করে এখনই আয় শুরু করুন:</i>`,
               reply_markup: {
                 inline_keyboard: [
                   [
                     {
-                      text: 'Open Leaf | তরু Mini App',
-                      web_app: { url: miniAppUrl },
+                      text: MINI_APP_CTA_TEXT,
+                      web_app: { url: launchUrl },
+                    },
+                  ],
+                  [
+                    {
+                      text: '📢 অফিসিয়াল চ্যানেল',
+                      url: channelUrl,
+                    },
+                    {
+                      text: '👥 বন্ধুদের ইনভাইট (৳১০)',
+                      url: `https://t.me/share/url?url=${encodeURIComponent(
+                        inviteLink,
+                      )}&text=${encodeURIComponent('🍃 Leaf | তরু-তে প্রতিদিন সহজ টাস্ক ও অ্যাড দেখে আয় করুন!')}`,
                     },
                   ],
                 ],

@@ -226,7 +226,7 @@ export const TreeGameView: React.FC<TreeGameViewProps> = ({
                     <span>🥚 পাখি নতুন ডিম দিয়েছে!</span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#526B5C]">
-                    ডিম ফোটালে মিস্ট্রি বক্স বের হবে (৳১–৳১০)
+                    ডিম ফোটালে মিস্ট্রি বক্স বের হবে (৳১–৳১০০)
                   </p>
                 </div>
                 <button
@@ -248,7 +248,7 @@ export const TreeGameView: React.FC<TreeGameViewProps> = ({
                     <span>মিস্ট্রি বক্স তৈরি!</span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#526B5C]">
-                    পুরস্কার: ৳১ থেকে সর্বোচ্চ ৳১০
+                    পুরস্কার: ৳১ থেকে সর্বোচ্চ ৳১০০
                   </p>
                 </div>
                 <button
@@ -311,7 +311,7 @@ export const TreeGameView: React.FC<TreeGameViewProps> = ({
             </div>
 
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] text-3xl shadow-sm">
-              {rewardPopupBdt >= 8 ? '👑' : '🎁'}
+              {rewardPopupBdt >= 50 ? '👑' : '🎁'}
             </div>
 
             <div className="mt-3 flex items-center justify-center gap-1 text-xs font-extrabold text-[#B45309]">
@@ -324,9 +324,11 @@ export const TreeGameView: React.FC<TreeGameViewProps> = ({
             </div>
 
             <p className="mt-1.5 text-xs font-medium text-[#526B5C]">
-              {rewardPopupBdt >= 8
-                ? 'দারুণ! আপনি বড় পুরস্কার জিতেছেন!'
-                : 'টাকা আপনার মূল ব্যালেন্সে যোগ হয়েছে। ১২ ঘণ্টা পর আবার ডিম পাবেন!'}
+              {rewardPopupBdt >= 50
+                ? 'অবিশ্বাস্য জ্যাকপট! আপনি ৳৫০–৳১০০ বড় পুরস্কার জিতেছেন!'
+                : rewardPopupBdt >= 15
+                  ? 'দারুণ! আপনি স্পেশাল পুরস্কার জিতেছেন!'
+                  : 'টাকা আপনার মূল ব্যালেন্সে যোগ হয়েছে। ১২ ঘণ্টা পর আবার ডিম পাবেন!'}
             </p>
 
             <button

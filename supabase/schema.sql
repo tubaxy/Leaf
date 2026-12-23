@@ -111,6 +111,7 @@ declare
   v_task public.tasks%rowtype;
   v_user public.users%rowtype;
   v_done_today integer;
+  v_last_completed_at timestamptz;
   v_new_xp integer;
   v_new_stage integer;
 begin
@@ -122,6 +123,18 @@ begin
   select * into v_user from public.users where id = p_user_id for update;
   if not found then
     return jsonb_build_object('ok', false, 'error', 'User not found.');
+  end if;
+
+  if v_task.cooldown_seconds >= 60 then
+    select max(created_at) into v_last_completed_at
+    from public.task_completions
+    where user_id = p_user_id
+      and task_id = p_task_id;
+
+    if v_last_completed_at is not null
+       and v_last_completed_at + make_interval(secs => v_task.cooldown_seconds) > now() then
+      return jsonb_build_object('ok', false, 'error', 'এই টাস্কটি ৭ ঘণ্টা পর আবার পাওয়া যাবে।');
+    end if;
   end if;
 
   select count(*) into v_done_today
@@ -275,15 +288,18 @@ where id in ('adsgram-reward-2', 'join-official-channel', 'join-community-group'
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
   ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 100, 15, null, '66932', 1),
-  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তরু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 2),
-  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 3)
+  ('ad-view-special', 'Ad View Special', 'Ad View Special', 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।', 'social', 2.00, 4, 25200, 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2', null, 2),
+  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তরু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 3),
+  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 4)
 on conflict (id) do update set
   title = excluded.title,
   title_bn = excluded.title_bn,
   description = excluded.description,
+  category = excluded.category,
   reward_bdt = excluded.reward_bdt,
   daily_limit = excluded.daily_limit,
   cooldown_seconds = excluded.cooldown_seconds,
+  action_url = excluded.action_url,
   adsgram_block_id = excluded.adsgram_block_id,
   sort_order = excluded.sort_order,
   is_active = true;

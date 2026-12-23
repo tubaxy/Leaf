@@ -1481,7 +1481,7 @@ export default function AdminPanel() {
               <div className="flex items-start justify-between gap-4 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5">
                 <div>
                   <p className="text-xs font-bold text-[#0C2316]">
-                    Include &ldquo;🌿 Leaf | তরু ওপেন করুন&rdquo; Button
+                    Include &ldquo;ইনকাম করুন | LEAF 🍃&rdquo; Button
                   </p>
                   <p className="mt-0.5 text-[11px] text-[#506C5B]">
                     মেসেজের নিচে সরাসরি Mini App ওপেন করার বাটন যুক্ত করবে।
