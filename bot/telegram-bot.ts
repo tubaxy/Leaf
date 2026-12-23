@@ -7,6 +7,7 @@ import 'dotenv/config';
 import {
   DEFAULT_CHANNEL_URL,
   MINI_APP_CTA_TEXT,
+  buildStartWelcomeText,
   ensureUserAndBootstrap,
 } from '../server/db.ts';
 
@@ -85,11 +86,20 @@ async function handleUpdate(update: TelegramUpdate) {
         `🆔 <b>Chat ID:</b> <code>${chat.id}</code>\n` +
         `📂 <b>Type:</b> ${escapeHtml(chat.type || 'chat')}\n\n` +
         `Admin Panel → Settings → <b>Channel Chat ID</b> অথবা <b>Payment Group Chat ID</b>-তে উপরের <code>${chat.id}</code> নম্বরটি পেস্ট করুন।`;
-      await tgCall('sendMessage', {
+      const res = await tgCall('sendMessage', {
         chat_id: targetId,
         text: infoText,
         parse_mode: 'HTML',
       });
+      if (!res.ok && targetId === chat.id && update.my_chat_member.from?.id) {
+        await tgCall('sendMessage', {
+          chat_id: update.my_chat_member.from.id,
+          text:
+            infoText +
+            `\n\n⚠️ <i>নোট: গ্রুপে মেসেজ পাঠাতে বটকে Admin করে “Send Messages” পারমিশন দিন।</i>`,
+          parse_mode: 'HTML',
+        });
+      }
     }
     return;
   }
@@ -140,15 +150,23 @@ async function handleUpdate(update: TelegramUpdate) {
     cmd === `/id@${BOT_USERNAME.toLowerCase()}` ||
     cmd === `/chatid@${BOT_USERNAME.toLowerCase()}`
   ) {
-    await tgCall('sendMessage', {
+    const idText =
+      `🆔 <b>Chat ID:</b> <code>${chatId}</code>\n` +
+      `👤 <b>Your User ID:</b> <code>${from.id}</code>\n` +
+      `📂 <b>Type:</b> ${escapeHtml(msg.chat.type || 'chat')}` +
+      (msg.chat.title ? `\n📌 <b>Title:</b> ${escapeHtml(msg.chat.title)}` : '');
+    const res = await tgCall('sendMessage', {
       chat_id: chatId,
-      text:
-        `🆔 <b>Chat ID:</b> <code>${chatId}</code>\n` +
-        `👤 <b>Your User ID:</b> <code>${from.id}</code>\n` +
-        `📂 <b>Type:</b> ${escapeHtml(msg.chat.type || 'chat')}` +
-        (msg.chat.title ? `\n📌 <b>Title:</b> ${escapeHtml(msg.chat.title)}` : ''),
+      text: idText,
       parse_mode: 'HTML',
     });
+    if (!res.ok && msg.chat.type !== 'private') {
+      await tgCall('sendMessage', {
+        chat_id: from.id,
+        text: idText,
+        parse_mode: 'HTML',
+      });
+    }
     return;
   }
 
@@ -166,12 +184,6 @@ async function handleUpdate(update: TelegramUpdate) {
     });
 
     const channelUrl = data.settings?.channelUrl || DEFAULT_CHANNEL_URL;
-    const safeName = escapeHtml(from.first_name || 'বন্ধু');
-    const safeChannel = escapeHtml(channelUrl);
-    const pendingRefNote =
-      referralCode && !data.user.referredBy
-        ? `🎁 <b>রেফারেল বোনাস বাকি!</b> নিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ক্লিক করে Mini App ওপেন করলেই রেফার কনফার্ম হবে।\n\n`
-        : '';
     const launchUrl = referralCode
       ? `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}ref=${encodeURIComponent(referralCode)}`
       : MINI_APP_URL;
@@ -180,17 +192,12 @@ async function handleUpdate(update: TelegramUpdate) {
       chat_id: chatId,
       parse_mode: 'HTML',
       disable_web_page_preview: true,
-      text:
-        `🍃 <b>স্বাগতম Leaf | তরু-তে, ${safeName}!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n\n` +
-        pendingRefNote +
-        `💰 <b>বর্তমান ব্যালেন্স:</b> <b>৳${data.user.balanceBdt.toFixed(2)}</b>\n` +
-        `📺 ভিডিও অ্যাড, টাস্ক ও গাছের মিস্ট্রি বক্স থেকে প্রতিদিন আয় করুন।\n` +
-        `👥 <b>প্রতি সফল রেফারে:</b> <b>৳১০</b> বোনাস\n` +
-        `💳 <b>উত্তোলন:</b> বিকাশ • নগদ • রকেট • উপায় • Binance • Stars\n\n` +
-        `📢 <b>অফিসিয়াল চ্যানেল:</b> ${safeChannel}\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `👇 <i>নিচের বাটনে ট্যাপ করে এখনই আয় শুরু করুন:</i>`,
+      text: buildStartWelcomeText({
+        firstName: from.first_name,
+        balanceBdt: data.user.balanceBdt,
+        channelUrl,
+        hasPendingReferral: Boolean(referralCode && !data.user.referredBy),
+      }),
       reply_markup: {
         inline_keyboard: [
           [{ text: MINI_APP_CTA_TEXT, web_app: { url: launchUrl } }],
@@ -225,12 +232,12 @@ async function handleUpdate(update: TelegramUpdate) {
       parse_mode: 'HTML',
       text:
         `💼 <b>আপনার Leaf | তরু ওয়ালেট</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `💰 <b>বর্তমান ব্যালেন্স:</b> <b>৳${data.user.balanceBdt.toFixed(2)}</b>\n` +
+        `──────────────\n` +
+        `💰 <b>বর্তমান ব্যালেন্স:</b> <code>৳${data.user.balanceBdt.toFixed(2)}</code>\n` +
         `📈 <b>মোট আয়:</b> ৳${data.user.totalEarnedBdt.toFixed(2)}\n` +
         `💸 <b>মোট উত্তোলন:</b> ৳${data.user.totalWithdrawnBdt.toFixed(2)}\n` +
-        `👥 <b>মোট সফল রেফার:</b> ${data.user.referralCount} জন (৳${data.user.referralEarningsBdt.toFixed(2)})\n` +
-        `━━━━━━━━━━━━━━━━━━━━`,
+        `👥 <b>সফল রেফার:</b> ${data.user.referralCount} জন (৳${data.user.referralEarningsBdt.toFixed(2)})\n` +
+        `──────────────`,
       reply_markup: {
         inline_keyboard: [[{ text: MINI_APP_CTA_TEXT, web_app: { url: MINI_APP_URL } }]],
       },
@@ -252,11 +259,11 @@ async function handleUpdate(update: TelegramUpdate) {
       parse_mode: 'HTML',
       disable_web_page_preview: true,
       text:
-        `👥 <b>রেফার করে আয় করুন — প্রতি রেফারে ৳১০!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `আপনার বন্ধু নিচের লিংকে ক্লিক করে বট স্টার্ট করলেই দুজনেই পাবেন <b>৳১০ বোনাস</b>।\n\n` +
+        `👥 <b>রেফার করে আয় — প্রতি রেফারে ৳১০!</b>\n` +
+        `──────────────\n` +
+        `বন্ধু নিচের লিংকে ক্লিক করে <b>Mini App ওপেন</b> করলেই দুজনেই পাবেন <b>৳১০ বোনাস</b>।\n\n` +
         `🔗 <b>আপনার রেফারেল লিংক:</b>\n<code>${escapeHtml(link)}</code>\n` +
-        `━━━━━━━━━━━━━━━━━━━━`,
+        `──────────────`,
       reply_markup: {
         inline_keyboard: [
           [

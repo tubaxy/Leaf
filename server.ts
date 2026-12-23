@@ -13,6 +13,7 @@ import {
   adminSetUserBan,
   adminToggleGiftCode,
   applyReferralCodeForUser,
+  buildStartWelcomeText,
   claimBirdMysteryBoxForUser,
   completeTaskForUser,
   createWithdrawalForUser,
@@ -611,13 +612,6 @@ async function startServer() {
             skipDeviceCheck: true,
           });
           const channelUrl = data.settings?.channelUrl || DEFAULT_CHANNEL_URL;
-          const escHtml = (val: string) =>
-            val.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          const safeName = escHtml(from.first_name || 'বন্ধু');
-          const safeChannel = escHtml(channelUrl);
-          const pendingRefNote = refParam && !data.user.referredBy
-            ? `🎁 <b>রেফারেল বোনাস বাকি!</b> নিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ক্লিক করে Mini App ওপেন করলেই রেফার কনফার্ম হবে।\n\n`
-            : '';
           const launchUrl = refParam
             ? `${miniAppUrl}${miniAppUrl.includes('?') ? '&' : '?'}ref=${encodeURIComponent(refParam)}`
             : miniAppUrl;
@@ -630,17 +624,12 @@ async function startServer() {
               chat_id: message.chat.id,
               parse_mode: 'HTML',
               disable_web_page_preview: true,
-              text:
-                `🍃 <b>স্বাগতম Leaf | তরু-তে, ${safeName}!</b>\n` +
-                `━━━━━━━━━━━━━━━━━━━━\n\n` +
-                pendingRefNote +
-                `💰 <b>বর্তমান ব্যালেন্স:</b> <b>৳${data.user.balanceBdt.toFixed(2)}</b>\n` +
-                `📺 ভিডিও অ্যাড, টাস্ক ও গাছের মিস্ট্রি বক্স থেকে প্রতিদিন আয় করুন।\n` +
-                `👥 <b>প্রতি সফল রেফারে:</b> <b>৳১০</b> বোনাস\n` +
-                `💳 <b>উত্তোলন:</b> বিকাশ • নগদ • রকেট • উপায় • Binance • Stars\n\n` +
-                `📢 <b>অফিসিয়াল চ্যানেল:</b> ${safeChannel}\n` +
-                `━━━━━━━━━━━━━━━━━━━━\n` +
-                `👇 <i>নিচের বাটনে ট্যাপ করে এখনই আয় শুরু করুন:</i>`,
+              text: buildStartWelcomeText({
+                firstName: from.first_name,
+                balanceBdt: data.user.balanceBdt,
+                channelUrl,
+                hasPendingReferral: Boolean(refParam && !data.user.referredBy),
+              }),
               reply_markup: {
                 inline_keyboard: [
                   [

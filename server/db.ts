@@ -263,6 +263,43 @@ function escapeTelegramHtml(text: string): string {
     .replace(/>/g, '&gt;');
 }
 
+export function buildStartWelcomeText(params: {
+  firstName?: string;
+  balanceBdt: number;
+  channelUrl?: string;
+  hasPendingReferral?: boolean;
+}): string {
+  const rawChannel = params.channelUrl || DEFAULT_CHANNEL_URL;
+  const safeName = escapeTelegramHtml(params.firstName || 'বন্ধু');
+  const safeChannelUrl = escapeTelegramHtml(rawChannel);
+  const channelHandleMatch = rawChannel.match(/t\.me\/([a-zA-Z0-9_]{3,})/i);
+  const channelLabel =
+    channelHandleMatch && !['joinchat', 'c', 's'].includes(channelHandleMatch[1].toLowerCase())
+      ? `@${escapeTelegramHtml(channelHandleMatch[1])}`
+      : 'অফিসিয়াল চ্যানেল';
+
+  const pendingRefBlock = params.hasPendingReferral
+    ? `🎁 <b>রেফারেল বোনাস আনলক!</b>\nনিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ট্যাপ করে অ্যাপ ওপেন করলেই বোনাস যোগ হবে।\n\n`
+    : '';
+
+  return (
+    `🍃 <b>স্বাগতম, ${safeName}!</b>\n` +
+    `<b>Leaf | তরু</b>-তে আপনার দৈনিক আয় শুরু করুন।\n` +
+    `──────────────\n` +
+    pendingRefBlock +
+    `💰 <b>বর্তমান ব্যালেন্স:</b> <code>৳${params.balanceBdt.toFixed(2)}</code>\n` +
+    `👥 <b>রেফারেল বোনাস:</b> প্রতি সফল রেফারে <b>৳১০</b>\n\n` +
+    `<blockquote>✨ <b>প্রতিদিনের আয়ের মাধ্যম</b>\n` +
+    `• ভিডিও অ্যাড ও স্পেশাল ভিজিট টাস্ক\n` +
+    `• ট্রি গেম মিস্ট্রি বক্স (৳১ – ৳১০০)\n` +
+    `• দৈনিক চেক-ইন ও গিফট কোড</blockquote>\n\n` +
+    `💳 <b>উত্তোলন:</b> বিকাশ • নগদ • রকেট • উপায় • Binance • Stars\n` +
+    `📢 <b>অফিসিয়াল চ্যানেল:</b> <a href="${safeChannelUrl}">${channelLabel}</a>\n` +
+    `──────────────\n` +
+    `👇 <i>নিচের বাটনে ট্যাপ করে আয় শুরু করুন</i>`
+  );
+}
+
 function maskTelegramId(id: number): string {
   const s = String(id || '');
   if (s.length <= 4) return '****';
@@ -578,11 +615,20 @@ export async function testPaymentGroupPost(
     });
 
     if (!result.ok) {
+      const desc = result.description || '';
+      if (/CHAT_WRITE_FORBIDDEN|not enough rights|have no rights/i.test(desc)) {
+        return {
+          ok: false,
+          chatId: result.resolvedChatId || chatId,
+          error:
+            `CHAT_WRITE_FORBIDDEN (${result.resolvedChatId || chatId}): এই গ্রুপ বা চ্যানেলে বটের মেসেজ পাঠানোর পারমিশন নেই। অনুগ্রহ করে @leaftaru_bot-কে Admin করুন এবং “Send Messages / Post Messages” চালু করে দিন।`,
+        };
+      }
       return {
         ok: false,
         chatId: result.resolvedChatId || chatId,
         error: `Telegram Error (${result.resolvedChatId || chatId}): ${
-          result.description || 'Could not send message. Make sure the bot is Admin in the group.'
+          desc || 'Could not send message. Make sure the bot is Admin in the group.'
         }`,
       };
     }
@@ -993,11 +1039,11 @@ async function notifyReferrerOnTelegram(
         parse_mode: 'HTML',
         text:
           `🎉 <b>অভিনন্দন! নতুন রেফারেল সফল!</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `──────────────\n` +
           `👤 <b>নতুন বন্ধু:</b> ${safeName}\n` +
           `🎁 <b>বোনাস প্রাপ্তি:</b> <b>+৳${REFERRAL_BONUS_BDT.toFixed(2)}</b>\n` +
           `💰 <b>বর্তমান ব্যালেন্স:</b> <b>৳${newBalanceBdt.toFixed(2)}</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `──────────────\n` +
           `🍃 <i>আরও বন্ধুদের শেয়ার করুন এবং প্রতি রেফারে ৳${REFERRAL_BONUS_BDT} করে আয় বাড়ান!</i>`,
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
