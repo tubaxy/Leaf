@@ -7,6 +7,7 @@ import {
   REFERRAL_BONUS_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
+  maskAccountNumber,
   type AdminBroadcastJob,
   type AdminOverviewPayload,
   type AdminPendingWithdrawal,
@@ -306,18 +307,6 @@ function maskTelegramId(id: number): string {
   return `${s.slice(0, 3)}****${s.slice(-3)}`;
 }
 
-function maskAccountNumber(raw: string): string {
-  const clean = raw.trim();
-  if (!clean) return '****';
-  if (clean.startsWith('@')) {
-    const handle = clean.slice(1);
-    if (handle.length <= 3) return `@${handle[0] || '*'}***`;
-    return `@${handle.slice(0, 2)}***${handle.slice(-2)}`;
-  }
-  if (clean.length <= 5) return `${clean.slice(0, 1)}****`;
-  return `${clean.slice(0, 3)}****${clean.slice(-3)}`;
-}
-
 async function checkUserJoinedChannel(
   botToken: string,
   chatId: string,
@@ -541,6 +530,69 @@ export async function postWithdrawalToPaymentGroup(params: {
   } catch (err) {
     console.warn('Payment group post error:', err instanceof Error ? err.message : err);
     return false;
+  }
+}
+
+async function sendUserWithdrawalStatusDm(params: {
+  telegramId: number;
+  userName?: string;
+  method: WithdrawMethodId;
+  amountBdt: number;
+  receiveLabel: string;
+  accountNumber: string;
+  status: 'paid' | 'rejected';
+}): Promise<void> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken || !Number.isSafeInteger(params.telegramId) || params.telegramId <= 0) return;
+
+  try {
+    const methodName = PAYMENT_METHOD_LABELS_BN[params.method] || params.method;
+    const safeName = escapeTelegramHtml(params.userName || 'বন্ধু');
+    const maskedAccount = escapeTelegramHtml(maskAccountNumber(params.accountNumber));
+    const extraReceive =
+      params.method === 'telegram_stars' || params.method === 'binance'
+        ? ` (${escapeTelegramHtml(params.receiveLabel)})`
+        : '';
+
+    const text =
+      params.status === 'paid'
+        ? `✅ <b>পেমেন্ট সফলভাবে সম্পন্ন হয়েছে!</b>\n` +
+          `──────────────\n` +
+          `প্রিয় <b>${safeName}</b>, আপনার <b>Leaf | তরু</b> উইথড্র রিকোয়েস্ট সফলভাবে পরিশোধ করা হয়েছে।\n\n` +
+          `<blockquote>💳 <b>মাধ্যম:</b> ${escapeTelegramHtml(methodName)}\n` +
+          `💵 <b>পরিমাণ:</b> <b>৳${params.amountBdt.toFixed(2)}</b>${extraReceive}\n` +
+          `📱 <b>অ্যাকাউন্ট:</b> <code>${maskedAccount}</code>\n` +
+          `📌 <b>স্ট্যাটাস:</b> ✅ পেইড (সম্পন্ন)</blockquote>\n\n` +
+          `🎉 <i>আমাদের সাথেই থাকুন — নিয়মিত অ্যাড ও টাস্ক করে আরও আয় করুন!</i>`
+        : `⚠️ <b>উইথড্র রিকোয়েস্ট বাতিল ও রিফান্ড</b>\n` +
+          `──────────────\n` +
+          `প্রিয় <b>${safeName}</b>, আপনার <b>৳${params.amountBdt.toFixed(2)}</b> (${escapeTelegramHtml(
+            methodName,
+          )} · <code>${maskedAccount}</code>) রিকোয়েস্টটি যাচাইয়ে গৃহীত হয়নি।\n\n` +
+          `💰 <b>সম্পূর্ণ টাকা আপনার ওয়ালেট ব্যালেন্সে ফেরত (Refund) দেওয়া হয়েছে।</b>\n` +
+          `──────────────\n` +
+          `<i>সঠিক অ্যাকাউন্ট দিয়ে আবার চেষ্টা করুন অথবা সাপোর্টে যোগাযোগ করুন।</i>`;
+
+    const replyMarkup = buildBroadcastReplyMarkup({
+      includeMiniAppButton: true,
+      customButtonText: '',
+      customButtonUrl: '',
+    });
+
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(6000),
+      body: JSON.stringify({
+        chat_id: params.telegramId,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        text,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+    });
+  } catch {
+    // Non-blocking user DM notification failure
   }
 }
 
@@ -2526,18 +2578,40 @@ export async function adminProcessWithdrawal(
           updated_at: new Date().toISOString(),
         })
         .eq('id', u.id);
+
+      void sendUserWithdrawalStatusDm({
+        telegramId: Number(u.telegram_id || 0),
+        userName: `${String(u.first_name || 'Member')} ${String(u.last_name || '')}`.trim(),
+        method: w.method as WithdrawMethodId,
+        amountBdt: refundAmount,
+        receiveLabel: String(w.receive_label),
+        accountNumber: String(w.account_number),
+        status: 'rejected',
+      });
     }
 
     if (action === 'paid' && u) {
-      await postWithdrawalToPaymentGroup({
-        userName: `${String(u.first_name || 'Member')} ${String(u.last_name || '')}`.trim(),
-        telegramId: Number(u.telegram_id || 0),
-        method: w.method as WithdrawMethodId,
-        amountBdt: Number(w.amount_bdt),
-        receiveLabel: String(w.receive_label),
-        accountNumber: String(w.account_number),
-        status: 'paid',
-      });
+      const fullName = `${String(u.first_name || 'Member')} ${String(u.last_name || '')}`.trim();
+      await Promise.all([
+        postWithdrawalToPaymentGroup({
+          userName: fullName,
+          telegramId: Number(u.telegram_id || 0),
+          method: w.method as WithdrawMethodId,
+          amountBdt: Number(w.amount_bdt),
+          receiveLabel: String(w.receive_label),
+          accountNumber: String(w.account_number),
+          status: 'paid',
+        }),
+        sendUserWithdrawalStatusDm({
+          telegramId: Number(u.telegram_id || 0),
+          userName: fullName,
+          method: w.method as WithdrawMethodId,
+          amountBdt: Number(w.amount_bdt),
+          receiveLabel: String(w.receive_label),
+          accountNumber: String(w.account_number),
+          status: 'paid',
+        }),
+      ]);
     }
 
     return { ok: true };
@@ -2559,16 +2633,40 @@ export async function adminProcessWithdrawal(
 
   saveLocalDb(db);
 
-  if (action === 'paid' && u) {
-    await postWithdrawalToPaymentGroup({
-      userName: `${u.firstName} ${u.lastName}`.trim() || 'Member',
+  if (action === 'rejected' && u) {
+    void sendUserWithdrawalStatusDm({
       telegramId: u.telegramId,
+      userName: `${u.firstName} ${u.lastName}`.trim() || 'Member',
       method: w.method,
       amountBdt: w.amountBdt,
       receiveLabel: w.receiveLabel,
       accountNumber: w.accountNumber,
-      status: 'paid',
+      status: 'rejected',
     });
+  }
+
+  if (action === 'paid' && u) {
+    const fullName = `${u.firstName} ${u.lastName}`.trim() || 'Member';
+    await Promise.all([
+      postWithdrawalToPaymentGroup({
+        userName: fullName,
+        telegramId: u.telegramId,
+        method: w.method,
+        amountBdt: w.amountBdt,
+        receiveLabel: w.receiveLabel,
+        accountNumber: w.accountNumber,
+        status: 'paid',
+      }),
+      sendUserWithdrawalStatusDm({
+        telegramId: u.telegramId,
+        userName: fullName,
+        method: w.method,
+        amountBdt: w.amountBdt,
+        receiveLabel: w.receiveLabel,
+        accountNumber: w.accountNumber,
+        status: 'paid',
+      }),
+    ]);
   }
 
   return { ok: true };

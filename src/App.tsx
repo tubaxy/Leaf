@@ -176,21 +176,26 @@ export default function App() {
   }, [data?.adsgramTaskBlockId, data?.tasks, finishTaskCompletion]);
 
   const handleWithdraw = useCallback(
-    async (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => {
+    async (
+      method: WithdrawMethodId,
+      amountBdt: number,
+      accountNumber: string,
+    ): Promise<boolean> => {
       setWithdrawBusy(true);
       try {
         const res = await submitWithdrawal(method, amountBdt, accountNumber);
         if (!res.ok) {
           triggerHaptic('error');
           showToast('error', res.error || 'Withdrawal failed.');
-          return;
+          return false;
         }
         if (res.payload) setData(res.payload);
         triggerHaptic('success');
-        showToast('success', 'Withdrawal request submitted successfully!');
+        return true;
       } catch {
         triggerHaptic('error');
         showToast('error', 'Network error while submitting withdrawal.');
+        return false;
       } finally {
         setWithdrawBusy(false);
       }

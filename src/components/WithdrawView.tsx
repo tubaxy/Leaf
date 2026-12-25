@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, CheckCircle2, Clock, Wallet } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Clock, Sparkles, Wallet, X } from 'lucide-react';
 import {
   MIN_WITHDRAW_BDT,
   MIN_WITHDRAW_REFERRALS,
   STAR_RATE_BDT,
   WITHDRAW_METHODS,
   formatReceiveLabel,
+  maskAccountNumber,
   type UserProfile,
+  type WithdrawMethodConfig,
   type WithdrawMethodId,
   type WithdrawalEntry,
 } from '../../shared/types.ts';
@@ -18,7 +20,7 @@ interface WithdrawViewProps {
   withdrawals: WithdrawalEntry[];
   busy: boolean;
   isAdmin?: boolean;
-  onWithdraw: (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => Promise<void>;
+  onWithdraw: (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => Promise<boolean>;
 }
 
 const PRESET_AMOUNTS = [250, 500, 1000, 2000];
@@ -34,6 +36,12 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
   const [amountInput, setAmountInput] = useState(String(MIN_WITHDRAW_BDT));
   const [accountNumber, setAccountNumber] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [successPopup, setSuccessPopup] = useState<{
+    method: WithdrawMethodConfig;
+    amountBdt: number;
+    receiveLabel: string;
+    maskedAccount: string;
+  } | null>(null);
 
   const method = WITHDRAW_METHODS.find((m) => m.id === selectedId) || WITHDRAW_METHODS[0];
   const numericAmount = Number(amountInput) || 0;
@@ -57,13 +65,22 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
       setLocalError('Insufficient balance in your wallet.');
       return;
     }
-    if (accountNumber.trim().length < 4) {
+    const cleanAccount = accountNumber.trim();
+    if (cleanAccount.length < 4) {
       setLocalError(`Please enter a valid ${method.accountLabel}.`);
       return;
     }
 
-    await onWithdraw(method.id, numericAmount, accountNumber.trim());
-    setAccountNumber('');
+    const ok = await onWithdraw(method.id, numericAmount, cleanAccount);
+    if (ok) {
+      setSuccessPopup({
+        method,
+        amountBdt: numericAmount,
+        receiveLabel: formatReceiveLabel(method.id, numericAmount),
+        maskedAccount: maskAccountNumber(cleanAccount),
+      });
+      setAccountNumber('');
+    }
   };
 
   return (
@@ -269,7 +286,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
                         {cfg?.name || w.method} · {w.receiveLabel}
                       </div>
                       <div className="mt-0.5 truncate text-xs text-[#506C5B] tabular-nums">
-                        {w.accountNumber}
+                        {maskAccountNumber(w.accountNumber)}
                         <span className="mx-1.5" aria-hidden="true">·</span>
                         {dateLabel}
                       </div>
@@ -296,6 +313,88 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Withdrawal Submit Success Modal (Masked Account Number) */}
+      {successPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+          <div className="relative w-full max-w-sm overflow-hidden rounded-3xl border border-[#BCE2C5] bg-white p-5 shadow-2xl">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSuccessPopup(null)}
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F4FAF5] text-[#506C5B] hover:text-[#0C2316]"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#16A34A] to-[#0D9488] text-white shadow-[0_12px_26px_-8px_rgba(21,128,61,0.55)]">
+              <CheckCircle2 className="h-8 w-8" strokeWidth={2.2} />
+            </div>
+
+            <div className="mt-3 text-center">
+              <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#15803D]">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Leaf | তরু পেআউট</span>
+              </div>
+              <h2 className="mt-1 text-lg font-extrabold text-[#0C2316]">
+                উইথড্র রিকোয়েস্ট সফল!
+              </h2>
+              <p className="mt-0.5 text-xs text-[#506C5B]">
+                আপনার রিকোয়েস্টটি সফলভাবে সাবমিট হয়েছে।
+              </p>
+            </div>
+
+            <div className="mt-4 space-y-2.5 rounded-2xl border border-[#CBE6D0] bg-[#F4FAF5] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#506C5B]">পেমেন্ট মাধ্যম</span>
+                <span className="flex items-center gap-1.5 font-extrabold text-[#0C2316]">
+                  <PaymentMethodIcon method={successPopup.method} size="sm" />
+                  {successPopup.method.nameBn}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#506C5B]">টাকার পরিমাণ</span>
+                <span className="font-extrabold text-[#15803D] tabular-nums">
+                  ৳{successPopup.amountBdt.toFixed(2)}
+                  {(successPopup.method.id === 'binance' ||
+                    successPopup.method.id === 'telegram_stars') &&
+                    ` (${successPopup.receiveLabel})`}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#506C5B]">অ্যাকাউন্ট / নম্বর</span>
+                <span className="rounded-lg bg-white px-2 py-0.5 font-mono font-bold text-[#0C2316] ring-1 ring-[#D4E9D8]">
+                  {successPopup.maskedAccount}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-[#DCECE0] pt-2">
+                <span className="font-medium text-[#506C5B]">স্ট্যাটাস</span>
+                <span className="flex items-center gap-1 font-bold text-[#B45309]">
+                  <Clock className="h-3.5 w-3.5" />
+                  যাচাই চলমান (Pending)
+                </span>
+              </div>
+            </div>
+
+            <p className="mt-3 text-center text-[11px] leading-relaxed text-[#506C5B]">
+              যাচাই শেষে পেমেন্ট পাঠানো হলে আপনার <b>@leaftaru_bot</b> চ্যাটেও কনফার্মেশন SMS পাবেন।
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setSuccessPopup(null)}
+              className="leaf-btn-primary mt-4 w-full rounded-xl py-2.5 text-sm font-extrabold"
+            >
+              ঠিক আছে
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

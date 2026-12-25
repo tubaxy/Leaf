@@ -303,3 +303,15 @@ export function formatReceiveLabel(method: WithdrawMethodId, amountBdt: number):
   }
   return `৳${amountBdt.toFixed(2)}`;
 }
+
+export function maskAccountNumber(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '****';
+  if (clean.startsWith('@')) {
+    const handle = clean.slice(1);
+    if (handle.length <= 3) return `@${handle[0] || '*'}***`;
+    return `@${handle.slice(0, 2)}***${handle.slice(-2)}`;
+  }
+  if (clean.length <= 5) return `${clean.slice(0, 1)}****`;
+  return `${clean.slice(0, 3)}****${clean.slice(-3)}`;
+}
