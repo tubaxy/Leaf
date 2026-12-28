@@ -13,6 +13,7 @@ import {
   adminSetUserBan,
   adminToggleGiftCode,
   applyReferralCodeForUser,
+  buildStartReplyMarkup,
   buildStartWelcomeText,
   claimBirdMysteryBoxForUser,
   completeTaskForUser,
@@ -27,6 +28,7 @@ import {
   postWithdrawalToPaymentGroup,
   redeemGiftCodeForUser,
   saveAppSettings,
+  savePendingReferral,
   testPaymentGroupPost,
   triggerAdminBroadcast,
 } from './server/db.ts';
@@ -604,6 +606,9 @@ async function startServer() {
         } else if (text.startsWith('/start') && from) {
           const parts = text.split(/\s+/);
           const refParam = parts[1]?.startsWith('ref_') ? parts[1].slice(4) : undefined;
+          if (refParam) {
+            savePendingReferral(from.id, refParam);
+          }
           const data = await ensureUserAndBootstrap({
             telegramId: from.id,
             username: from.username,
@@ -615,7 +620,7 @@ async function startServer() {
           const launchUrl = refParam
             ? `${miniAppUrl}${miniAppUrl.includes('?') ? '&' : '?'}ref=${encodeURIComponent(refParam)}`
             : miniAppUrl;
-          const inviteLink = `https://t.me/${data.botUsername}/${data.miniAppShortName}?startapp=ref_${data.user.referralCode}`;
+          const inviteLink = `https://t.me/${data.botUsername}?start=ref_${data.user.referralCode}`;
 
           await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
             method: 'POST',
@@ -630,28 +635,11 @@ async function startServer() {
                 channelUrl,
                 hasPendingReferral: Boolean(refParam && !data.user.referredBy),
               }),
-              reply_markup: {
-                inline_keyboard: [
-                  [
-                    {
-                      text: MINI_APP_CTA_TEXT,
-                      web_app: { url: launchUrl },
-                    },
-                  ],
-                  [
-                    {
-                      text: '📢 অফিসিয়াল চ্যানেল',
-                      url: channelUrl,
-                    },
-                    {
-                      text: '👥 বন্ধুদের ইনভাইট (৳১০)',
-                      url: `https://t.me/share/url?url=${encodeURIComponent(
-                        inviteLink,
-                      )}&text=${encodeURIComponent('🍃 Leaf | তরু-তে প্রতিদিন সহজ টাস্ক ও অ্যাড দেখে আয় করুন!')}`,
-                    },
-                  ],
-                ],
-              },
+              reply_markup: buildStartReplyMarkup({
+                launchUrl,
+                channelUrl,
+                inviteLink,
+              }),
             }),
           });
         }

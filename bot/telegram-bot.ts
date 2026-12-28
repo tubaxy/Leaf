@@ -7,8 +7,10 @@ import 'dotenv/config';
 import {
   DEFAULT_CHANNEL_URL,
   MINI_APP_CTA_TEXT,
+  buildStartReplyMarkup,
   buildStartWelcomeText,
   ensureUserAndBootstrap,
+  savePendingReferral,
 } from '../server/db.ts';
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -31,11 +33,8 @@ async function tgCall(method: string, payload: Record<string, unknown>) {
   return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
 }
 
-const MINI_APP_SHORT_NAME =
-  (process.env.TELEGRAM_MINI_APP_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
-
 function makeReferralLink(code: string) {
-  return `https://t.me/${BOT_USERNAME}/${MINI_APP_SHORT_NAME}?startapp=ref_${code}`;
+  return `https://t.me/${BOT_USERNAME}?start=ref_${code}`;
 }
 
 interface TelegramChat {
@@ -175,6 +174,10 @@ async function handleUpdate(update: TelegramUpdate) {
     const rawParam = parts[1] || '';
     const referralCode = rawParam.startsWith('ref_') ? rawParam.slice(4) : undefined;
 
+    if (referralCode) {
+      savePendingReferral(from.id, referralCode);
+    }
+
     const data = await ensureUserAndBootstrap({
       telegramId: from.id,
       username: from.username,
@@ -198,23 +201,11 @@ async function handleUpdate(update: TelegramUpdate) {
         channelUrl,
         hasPendingReferral: Boolean(referralCode && !data.user.referredBy),
       }),
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: MINI_APP_CTA_TEXT, web_app: { url: launchUrl } }],
-          [
-            {
-              text: '📢 অফিসিয়াল চ্যানেল',
-              url: channelUrl,
-            },
-            {
-              text: '👥 বন্ধুদের ইনভাইট (৳১০)',
-              url: `https://t.me/share/url?url=${encodeURIComponent(
-                makeReferralLink(data.user.referralCode),
-              )}&text=${encodeURIComponent('🍃 Leaf | তরু-তে প্রতিদিন সহজ টাস্ক ও অ্যাড দেখে আয় করুন!')}`,
-            },
-          ],
-        ],
-      },
+      reply_markup: buildStartReplyMarkup({
+        launchUrl,
+        channelUrl,
+        inviteLink: makeReferralLink(data.user.referralCode),
+      }),
     });
     return;
   }
@@ -261,9 +252,11 @@ async function handleUpdate(update: TelegramUpdate) {
       text:
         `👥 <b>রেফার করে আয় — প্রতি রেফারে ৳১০!</b>\n` +
         `──────────────\n` +
-        `📌 <b>নিয়ম:</b> বন্ধুকে অবশ্যই বট স্টার্ট করে <b>Mini App ওপেন</b> করতে হবে, নইলে রেফার কাউন্ট হবে না।\n` +
-        `⚠️ <b>১টি ফোনে শুধু ১টি অ্যাকাউন্ট:</b> একই ডিভাইসে একাধিক অ্যাকাউন্ট খুললে রেফারেল বাতিল হবে।\n\n` +
-        `🔗 <b>আপনার রেফারেল লিংক:</b>\n<code>${escapeHtml(link)}</code>\n` +
+        `১️⃣ নিচের লিংক বন্ধুদের শেয়ার করুন\n` +
+        `২️⃣ বন্ধু লিংকে ক্লিক করে বট <b>Start</b> করে <b>Mini App ওপেন</b> করবে\n` +
+        `৩️⃣ সাথে সাথেই <b>আপনি ও বন্ধু দুজনেই পাবেন ৳১০ বোনাস!</b>\n\n` +
+        `⚠️ <i>১টি ফোনে শুধু ১টি অ্যাকাউন্ট অনুমোদিত।</i>\n\n` +
+        `🔗 <b>আপনার সহজ রেফারেল লিংক:</b>\n<code>${escapeHtml(link)}</code>\n` +
         `──────────────`,
       reply_markup: {
         inline_keyboard: [
@@ -272,7 +265,9 @@ async function handleUpdate(update: TelegramUpdate) {
               text: '📤 বন্ধুদের শেয়ার করুন',
               url: `https://t.me/share/url?url=${encodeURIComponent(
                 link,
-              )}&text=${encodeURIComponent('🍃 Leaf | তরু-তে প্রতিদিন সহজ টাস্ক ও অ্যাড দেখে আয় করুন!')}`,
+              )}&text=${encodeURIComponent(
+                '🍃 Leaf | তরু — বট স্টার্ট করে অ্যাপ ওপেন করলেই দুজনেই পাবো ৳১০ বোনাস!',
+              )}`,
             },
           ],
           [{ text: MINI_APP_CTA_TEXT, web_app: { url: MINI_APP_URL } }],

@@ -276,7 +276,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </section>
 
-      {/* 3. Premium Emerald-Teal Gradient Refer Box */}
+      {/* 3. Easy & Meaningful Emerald-Teal Refer Box */}
       <section className="leaf-tint-emerald relative overflow-hidden rounded-[26px] p-5 text-white sm:p-6">
         <LeafWatermark className="-right-10 -bottom-12 h-40 w-40 rotate-[-12deg]" opacity={0.14} />
 
@@ -287,43 +287,59 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold tracking-tight">
-                Refer & Earn ৳{REFERRAL_BONUS_BDT}
+                সহজ রেফার — দুজনেই ৳{REFERRAL_BONUS_BDT} পান!
               </h2>
               <p className="mt-0.5 text-xs text-[#D1FAE5]">
-                বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে — নইলে রেফার হবে না
+                প্রতি সফল রেফারে আপনি ও বন্ধু দুজনেই পাবেন ৳{REFERRAL_BONUS_BDT} বোনাস
               </p>
             </div>
           </div>
 
           <div className="text-right shrink-0">
-            <div className="text-[10px] font-medium text-[#A7F3D0]">Invited</div>
+            <div className="text-[10px] font-medium text-[#A7F3D0]">মোট রেফার</div>
             <div className="text-xl font-extrabold tabular-nums">{user.referralCount}</div>
           </div>
         </div>
 
-        <div className="relative z-10 mt-3.5 rounded-xl border border-white/15 bg-black/15 px-3 py-2 text-[11px] leading-relaxed text-[#E2FCEB]">
-          ⚠️ <b>নিয়ম:</b> ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহার করা যাবে। বন্ধুকে বট স্টার্ট করার পর অবশ্যই <b>Mini App ওপেন</b> করতে হবে, নইলে রেফার কাউন্ট হবে না।
+        <div className="relative z-10 mt-3.5 grid grid-cols-3 gap-2 rounded-xl border border-white/15 bg-black/15 p-2.5 text-center text-[10.5px] leading-snug text-[#E2FCEB]">
+          <div>
+            <div className="font-extrabold text-[#A7F3D0]">১. শেয়ার</div>
+            <div className="mt-0.5 opacity-95">লিংক পাঠান</div>
+          </div>
+          <div className="border-x border-white/15 px-1">
+            <div className="font-extrabold text-[#A7F3D0]">২. ওপেন</div>
+            <div className="mt-0.5 opacity-95">বট Start ও অ্যাপ</div>
+          </div>
+          <div>
+            <div className="font-extrabold text-[#A7F3D0]">৩. বোনাস</div>
+            <div className="mt-0.5 opacity-95">দুজনেই +৳{REFERRAL_BONUS_BDT}</div>
+          </div>
         </div>
 
-        <div className="relative z-10 mt-5 flex items-center gap-2 rounded-xl border border-white/18 bg-black/18 px-3.5 py-2.5">
+        <p className="relative z-10 mt-2 text-[11px] text-[#D1FAE5]">
+          📌 ১টি ফোনে শুধু ১টি অ্যাকাউন্ট — বন্ধুকে বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে।
+        </p>
+
+        <div className="relative z-10 mt-3.5 flex items-center gap-2 rounded-xl border border-white/18 bg-black/18 px-3.5 py-2.5">
           <span className="flex-1 truncate font-mono text-xs text-white/95">{inviteLink}</span>
           <button
             type="button"
             onClick={handleCopy}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/16 text-white hover:bg-white/26 transition-colors"
+            className="flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg bg-white/16 px-2.5 text-[11px] font-bold text-white hover:bg-white/26 transition-colors"
             aria-label="Copy referral link"
           >
-            {copied ? <Check className="h-4 w-4 text-[#6EE7B7]" /> : <Copy className="h-4 w-4" />}
+            {copied ? <Check className="h-3.5 w-3.5 text-[#6EE7B7]" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? 'কপি হয়েছে' : 'কপি'}
           </button>
         </div>
 
         <button
           type="button"
           onClick={onShareReferral}
-          className="relative z-10 mt-3.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F3D24] shadow-md hover:bg-[#F0FDF4] active:scale-[0.985] transition-all"
+          className="relative z-10 mt-3 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F3D24] shadow-md hover:bg-[#F0FDF4] active:scale-[0.985] transition-all"
         >
           <Share2 className="h-4 w-4" strokeWidth={2} />
-          Invite Friends
+          বন্ধুদের শেয়ার করুন (৳{REFERRAL_BONUS_BDT})
         </button>
       </section>
 
@@ -332,9 +348,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <section className="leaf-card-soft p-4">
           <div className="mb-3 flex items-center justify-between px-0.5">
             <h3 className="text-xs font-extrabold tracking-tight text-[#0C2316]">
-              কমিউনিটি ও সাপোর্ট
+              কমিউনিটি ও ভেরিফাইড সাপোর্ট
             </h3>
-            <span className="text-[10px] font-semibold text-[#15803D]">যুক্ত থাকুন</span>
+            <span className="text-[10px] font-semibold text-[#15803D]">১০০% বিশ্বস্ত</span>
           </div>
           <div className="grid grid-cols-3 gap-2.5">
             {channelUrl && (

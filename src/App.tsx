@@ -263,7 +263,7 @@ export default function App() {
     if (!data) return;
     triggerHaptic('light');
     const url = buildReferralLink(data.botUsername, data.miniAppShortName, data.user.referralCode);
-    const text = `🍃 Leaf | তরু — বট স্টার্ট করে অ্যাপ ওপেন করলেই ৳১০ বোনাস ও প্রতিদিন আয়! (১ ফোনে ১টি অ্যাকাউন্ট)`;
+    const text = `🍃 Leaf | তরু — বট স্টার্ট করে অ্যাপ ওপেন করলেই দুজনেই পাবো ৳১০ বোনাস! বিশ্বস্ত ও দ্রুত পেমেন্ট।`;
     shareTelegramUrl(url, text);
   }, [data]);
 

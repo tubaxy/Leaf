@@ -76,9 +76,70 @@ const SETTINGS_FILE = path.join(DATA_DIR, 'app-settings.json');
 const BIRD_STATES_FILE = path.join(DATA_DIR, 'bird-states.json');
 const GIFT_CODES_FILE = path.join(DATA_DIR, 'gift-codes.json');
 const DEVICE_BINDINGS_FILE = path.join(DATA_DIR, 'device-bindings.json');
+const PENDING_REFERRALS_FILE = path.join(DATA_DIR, 'pending-referrals.json');
 const BIRD_EGG_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours per egg cycle
+const PENDING_REFERRAL_TTL_MS = 72 * 60 * 60 * 1000; // 72 hours
 export const MINI_APP_CTA_TEXT = 'ইনকাম করুন | LEAF 🍃';
 export const DEFAULT_CHANNEL_URL = 'https://t.me/leaftaru';
+
+interface PendingReferralEntry {
+  referralCode: string;
+  updatedAt: number;
+}
+
+function loadPendingReferrals(): Record<string, PendingReferralEntry> {
+  try {
+    if (!fs.existsSync(PENDING_REFERRALS_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(PENDING_REFERRALS_FILE, 'utf8')) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, PendingReferralEntry>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePendingReferrals(records: Record<string, PendingReferralEntry>): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmp = `${PENDING_REFERRALS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
+  fs.renameSync(tmp, PENDING_REFERRALS_FILE);
+}
+
+export function savePendingReferral(telegramId: number, referralCode: string): void {
+  const cleanCode = referralCode.trim().replace(/^ref_/i, '');
+  if (!telegramId || !cleanCode) return;
+  const all = loadPendingReferrals();
+  const cutoff = Date.now() - PENDING_REFERRAL_TTL_MS;
+  for (const [key, entry] of Object.entries(all)) {
+    if (!entry || typeof entry.updatedAt !== 'number' || entry.updatedAt < cutoff) {
+      delete all[key];
+    }
+  }
+  all[String(telegramId)] = { referralCode: cleanCode, updatedAt: Date.now() };
+  savePendingReferrals(all);
+}
+
+export function getPendingReferral(telegramId: number): string {
+  if (!telegramId) return '';
+  const all = loadPendingReferrals();
+  const entry = all[String(telegramId)];
+  if (!entry || Date.now() - entry.updatedAt > PENDING_REFERRAL_TTL_MS) {
+    return '';
+  }
+  return entry.referralCode.trim().replace(/^ref_/i, '');
+}
+
+export function clearPendingReferral(telegramId: number): void {
+  if (!telegramId) return;
+  const all = loadPendingReferrals();
+  if (all[String(telegramId)]) {
+    delete all[String(telegramId)];
+    savePendingReferrals(all);
+  }
+}
 
 interface DeviceBindingRecord {
   ownerTelegramId: number;
@@ -304,7 +365,7 @@ export function buildStartWelcomeText(params: {
       : 'অফিসিয়াল চ্যানেল';
 
   const pendingRefBlock = params.hasPendingReferral
-    ? `🎁 <b>রেফারেল বোনাস আনলক!</b>\nনিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ট্যাপ করে অ্যাপ ওপেন করলেই রেফার কনফার্ম হবে ও বোনাস যোগ হবে।\n<i>⚠️ শুধু বট স্টার্ট করলে রেফার হবে না, অবশ্যই অ্যাপ ওপেন করতে হবে (১ ফোনে ১টি অ্যাকাউন্ট)।</i>\n\n`
+    ? `🎁 <b>রেফারেল বোনাস আনলক!</b>\nনিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ট্যাপ করে অ্যাপ ওপেন করলেই আপনি ও আপনার বন্ধু দুজনেই <b>৳১০ বোনাস</b> পাবেন।\n<i>⚠️ শুধু বট স্টার্ট করলে রেফার হবে না, অবশ্যই অ্যাপ ওপেন করতে হবে (১ ফোনে ১টি অ্যাকাউন্ট)।</i>\n\n`
     : '';
 
   return (
@@ -313,17 +374,40 @@ export function buildStartWelcomeText(params: {
     `──────────────\n` +
     pendingRefBlock +
     `💰 <b>বর্তমান ব্যালেন্স:</b> <code>৳${params.balanceBdt.toFixed(2)}</code>\n` +
-    `👥 <b>রেফারেল বোনাস:</b> প্রতি সফল রেফারে <b>৳১০</b>\n` +
-    `📌 <i>শর্ত: বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে এবং ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহার করতে হবে — নইলে রেফার হবে না।</i>\n\n` +
-    `<blockquote>✨ <b>প্রতিদিনের আয়ের মাধ্যম</b>\n` +
-    `• ভিডিও অ্যাড ও স্পেশাল ভিজিট টাস্ক\n` +
-    `• ট্রি গেম মিস্ট্রি বক্স (৳১ – ৳১০০)\n` +
-    `• দৈনিক চেক-ইন ও গিফট কোড</blockquote>\n\n` +
+    `👥 <b>সহজ রেফার:</b> বন্ধু বট স্টার্ট করে অ্যাপ ওপেন করলেই <b>আপনি ও বন্ধু দুজনেই পাবেন ৳১০!</b>\n` +
+    `📌 <i>শর্ত: ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহারযোগ্য।</i>\n\n` +
+    `<blockquote>✨ <b>প্রতিদিনের বিশ্বস্ত আয়ের মাধ্যম</b>\n` +
+    `• ভিডিও অ্যাড (৳১) ও ভিজিট টাস্ক (৳২)\n` +
+    `• দৈনিক চেক-ইন (৳৩) ও স্পনসর টাস্ক (৳০.৯০)\n` +
+    `• ট্রি গেম মিস্ট্রি বক্স (৳১ – ৳১০০)</blockquote>\n\n` +
     `💳 <b>উত্তোলন:</b> বিকাশ • নগদ • রকেট • উপায় • Binance • Stars\n` +
     `📢 <b>অফিসিয়াল চ্যানেল:</b> <a href="${safeChannelUrl}">${channelLabel}</a>\n` +
     `──────────────\n` +
     `👇 <i>নিচের বাটনে ট্যাপ করে আয় শুরু করুন</i>`
   );
+}
+
+export function buildStartReplyMarkup(params: {
+  launchUrl: string;
+  channelUrl?: string;
+  inviteLink: string;
+}) {
+  const cleanChannel = sanitizeHttpUrl(params.channelUrl).value || DEFAULT_CHANNEL_URL;
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(
+    params.inviteLink,
+  )}&text=${encodeURIComponent(
+    '🍃 Leaf | তরু — বট স্টার্ট করে অ্যাপ ওপেন করলেই দুজনেই পাবো ৳১০ বোনাস! বিশ্বস্ত ও দ্রুত পেমেন্ট।',
+  )}`;
+
+  return {
+    inline_keyboard: [
+      [{ text: MINI_APP_CTA_TEXT, web_app: { url: params.launchUrl } }],
+      [
+        { text: '📢 অফিসিয়াল চ্যানেল', url: cleanChannel },
+        { text: '👥 বন্ধুদের ইনভাইট (৳১০)', url: shareUrl },
+      ],
+    ],
+  };
 }
 
 function maskTelegramId(id: number): string {
@@ -1166,7 +1250,9 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933').trim();
   let referralJustApplied = false;
   let referralCancelled = false;
-  const cleanReferralCode = (input.referralCode?.trim() || '').replace(/^ref_/i, '');
+  const rawReferralCode = (input.referralCode?.trim() || '').replace(/^ref_/i, '');
+  const pendingReferralCode = !input.skipDeviceCheck ? getPendingReferral(input.telegramId) : '';
+  const cleanReferralCode = rawReferralCode || pendingReferralCode;
 
   const deviceCheck = input.skipDeviceCheck
     ? {
@@ -1183,6 +1269,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
 
   if (cleanReferralCode && deviceCheck.multiAccountDetected) {
     referralCancelled = true;
+    clearPendingReferral(input.telegramId);
   }
 
   if (isSupabaseConfigured()) {
@@ -1233,11 +1320,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     const createdMs = Date.parse(String(userRow.created_at || ''));
     const eligibleForFirstMiniAppReferral =
       isNewlyCreatedUser ||
-      (!userRow.referred_by &&
-        Number(userRow.tasks_completed ?? 0) === 0 &&
-        Number(userRow.ads_watched ?? 0) === 0 &&
-        Number(userRow.total_earned_bdt ?? 0) === 0 &&
-        (!Number.isFinite(createdMs) || Date.now() - createdMs <= 24 * 60 * 60 * 1000));
+      (!userRow.referred_by && (!Number.isFinite(createdMs) || Date.now() - createdMs <= 24 * 60 * 60 * 1000));
+
+    if (userRow.referred_by && !input.skipDeviceCheck) {
+      clearPendingReferral(input.telegramId);
+    }
 
     if (
       cleanReferralCode &&
@@ -1258,6 +1345,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       if (refreshed) userRow = refreshed;
       if (refResult?.ok && userRow.referred_by) {
         referralJustApplied = true;
+        clearPendingReferral(input.telegramId);
         const { data: referrerRow } = await supabase
           .from('users')
           .select('telegram_id, balance_bdt')
@@ -1481,11 +1569,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   const localCreatedMs = Date.parse(String(user.createdAt || ''));
   const eligibleLocalReferral =
     isNewlyCreatedLocal ||
-    (!user.referredBy &&
-      user.tasksCompleted === 0 &&
-      user.adsWatched === 0 &&
-      user.totalEarnedBdt === 0 &&
-      (!Number.isFinite(localCreatedMs) || Date.now() - localCreatedMs <= 24 * 60 * 60 * 1000));
+    (!user.referredBy && (!Number.isFinite(localCreatedMs) || Date.now() - localCreatedMs <= 24 * 60 * 60 * 1000));
+
+  if (user.referredBy && !input.skipDeviceCheck) {
+    clearPendingReferral(input.telegramId);
+  }
 
   if (
     cleanReferralCode &&
@@ -1502,6 +1590,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       user.balanceBdt = Number((user.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
       user.totalEarnedBdt = Number((user.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
       referralJustApplied = true;
+      clearPendingReferral(input.telegramId);
       referrer.balanceBdt = Number((referrer.balanceBdt + REFERRAL_BONUS_BDT).toFixed(2));
       referrer.totalEarnedBdt = Number((referrer.totalEarnedBdt + REFERRAL_BONUS_BDT).toFixed(2));
       referrer.referralCount += 1;

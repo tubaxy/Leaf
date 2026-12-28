@@ -198,12 +198,11 @@ export interface AdminBroadcastJob {
 
 export function buildReferralLink(
   botUsername: string,
-  miniAppShortName: string,
+  _miniAppShortName: string,
   referralCode: string,
 ): string {
-  const cleanBot = botUsername.replace(/^@/, '');
-  const cleanApp = miniAppShortName.replace(/^\/+|\/+$/g, '') || 'onx';
-  return `https://t.me/${cleanBot}/${cleanApp}?startapp=ref_${referralCode}`;
+  const cleanBot = botUsername.replace(/^@/, '') || 'leaftaru_bot';
+  return `https://t.me/${cleanBot}?start=ref_${referralCode}`;
 }
 
 export const REFERRAL_BONUS_BDT = 10;

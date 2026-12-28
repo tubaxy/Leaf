@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   buildReferralLink,
+  MIN_WITHDRAW_REFERRALS,
   REFERRAL_BONUS_BDT,
   type AppSettings,
   type ReferralEntry,
@@ -215,29 +216,57 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Bot-Link Referral Card (no manual code input) */}
+        {/* Easy & Meaningful Referral Card */}
         <section className="leaf-tint-emerald relative space-y-4 overflow-hidden rounded-[26px] p-6 text-white lg:col-span-6">
           <LeafWatermark className="-right-10 -bottom-12 h-36 w-36 rotate-[-12deg]" opacity={0.14} />
-          <div className="relative z-10 flex items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/18 bg-white/14">
-              <Gift className="h-5 w-5 text-[#A7F3D0]" strokeWidth={2} />
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/18 bg-white/14">
+                <Gift className="h-5 w-5 text-[#A7F3D0]" strokeWidth={2} />
+              </div>
+              <div>
+                <h2 className="text-base font-bold tracking-tight">
+                  সহজ রেফার — দুজনেই ৳{REFERRAL_BONUS_BDT} পান!
+                </h2>
+                <p className="mt-0.5 text-xs text-[#D1FAE5]">
+                  বট Start করে অ্যাপ ওপেন করলেই বোনাস যোগ হবে
+                </p>
+              </div>
+            </div>
+            {(() => {
+              const target = settings?.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS;
+              if (target <= 0) return null;
+              return (
+                <span className="shrink-0 rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-[11px] font-bold text-[#ECFDF5] tabular-nums">
+                  {user.referralCount >= target
+                    ? 'উইথড্র আনলক ✓'
+                    : `আনলক: ${user.referralCount}/${target}`}
+                </span>
+              );
+            })()}
+          </div>
+
+          <div className="relative z-10 grid grid-cols-3 gap-2 rounded-xl border border-white/15 bg-black/15 p-2.5 text-center text-[10.5px] leading-snug text-[#E2FCEB]">
+            <div>
+              <div className="font-extrabold text-[#A7F3D0]">১. শেয়ার</div>
+              <div className="mt-0.5 opacity-95">লিংক পাঠান</div>
+            </div>
+            <div className="border-x border-white/15 px-1">
+              <div className="font-extrabold text-[#A7F3D0]">২. ওপেন</div>
+              <div className="mt-0.5 opacity-95">বট Start ও অ্যাপ</div>
             </div>
             <div>
-              <h2 className="text-base font-bold tracking-tight">
-                Refer & Earn ৳{REFERRAL_BONUS_BDT} Each
-              </h2>
-              <p className="mt-0.5 text-xs text-[#D1FAE5]">
-                বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে — নইলে রেফার কাউন্ট হবে না
-              </p>
+              <div className="font-extrabold text-[#A7F3D0]">৩. বোনাস</div>
+              <div className="mt-0.5 opacity-95">দুজনেই +৳{REFERRAL_BONUS_BDT}</div>
             </div>
           </div>
 
-          <div className="relative z-10 rounded-xl border border-white/15 bg-black/15 px-3 py-2 text-[11px] leading-relaxed text-[#E2FCEB]">
-            ⚠️ <b>নিয়ম:</b> ১টি ফোনে শুধু ১টি অ্যাকাউন্ট অনুমোদিত। বন্ধুকে লিংক থেকে বট স্টার্ট করার পর অবশ্যই <b>Mini App ওপেন</b> করতে হবে, নইলে রেফার হবে না।
-          </div>
+          <p className="relative z-10 text-[11px] leading-relaxed text-[#D1FAE5]">
+            📌 ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহারযোগ্য। বন্ধু বট স্টার্ট করে Mini App ওপেন করলেই রেফারেল সফল হবে।
+          </p>
 
           <div className="relative z-10 rounded-xl border border-white/18 bg-black/18 p-3.5">
-            <div className="text-[11px] font-medium text-[#A7F3D0]">Your Bot Referral Link</div>
+            <div className="text-[11px] font-medium text-[#A7F3D0]">আপনার সহজ রেফারেল লিংক</div>
             <div className="mt-1 truncate font-mono text-xs text-white/95">{inviteLink}</div>
           </div>
 
@@ -248,7 +277,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/14 px-4 text-xs font-semibold text-white hover:bg-white/24 active:scale-[0.985] transition-all"
             >
               {copied ? <Check className="h-4 w-4 text-[#6EE7B7]" /> : <Copy className="h-4 w-4" />}
-              {copied ? 'Copied' : 'Copy Link'}
+              {copied ? 'কপি হয়েছে' : 'লিংক কপি'}
             </button>
             <button
               type="button"
@@ -256,7 +285,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-bold text-[#0F3D24] shadow-md hover:bg-[#F0FDF4] active:scale-[0.985] transition-all"
             >
               <Share2 className="h-4 w-4" />
-              Share on TG
+              শেয়ার করুন
             </button>
           </div>
         </section>
@@ -278,9 +307,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {referrals.length === 0 ? (
             <div className="relative z-10 py-10 text-center">
-              <p className="text-sm font-semibold text-[#0C2316]">No referrals yet</p>
+              <p className="text-sm font-semibold text-[#0C2316]">এখনো কোনো রেফার নেই</p>
               <p className="mt-1 text-xs text-[#506C5B]">
-                Share your bot link to earn ৳{REFERRAL_BONUS_BDT} per friend.
+                বন্ধুকে লিংক শেয়ার করুন — বট Start করে অ্যাপ ওপেন করলেই দুজনেই ৳{REFERRAL_BONUS_BDT} পাবেন।
               </p>
             </div>
           ) : (
@@ -316,8 +345,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <span>{dateLabel}</span>
                       </div>
                     </div>
-                    <div className="shrink-0 text-sm font-bold text-[#15803D] tabular-nums">
-                      +৳{ref.bonusBdt.toFixed(2)}
+                    <div className="shrink-0 text-right">
+                      <div className="text-sm font-bold text-[#15803D] tabular-nums">
+                        +৳{ref.bonusBdt.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] font-semibold text-[#15803D]">সফল ✓</div>
                     </div>
                   </div>
                 );

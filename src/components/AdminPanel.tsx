@@ -48,6 +48,18 @@ import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
 type AdminTab = 'users' | 'withdrawals' | 'broadcast' | 'giftcodes' | 'settings';
 
+const DEFAULT_SUPPORT_WELCOME_SMS = `আসসালামু আলাইকুম! 🍃
+Leaf | তরু অফিসিয়াল সাপোর্টে আপনাকে স্বাগতম।
+
+🛡️ আমরা ১০০% বিশ্বস্ত ও ভেরিফাইড টিম — আপনার অ্যাকাউন্ট, টাস্ক, রেফারেল বা উইথড্র সংক্রান্ত যেকোনো সমস্যায় সরাসরি সাহায্য করতে প্রস্তুত।
+
+📌 দ্রুত সাহায্যের জন্য অনুগ্রহ করে লিখুন:
+১. আপনার Telegram UID / Username
+২. কী সমস্যা হচ্ছে (উইথড্র / রেফার / টাস্ক)
+৩. প্রয়োজন হলে একটি স্ক্রিনশট দিন
+
+⚠️ নিরাপত্তার জন্য মনে রাখবেন: সাপোর্ট টিম কখনোই আপনার কাছে কোনো টাকা, OTP বা পাসওয়ার্ড চাইবে না। ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহারযোগ্য।`;
+
 interface SessionResponse {
   authenticated: boolean;
   mode: 'telegram' | 'password' | null;
@@ -131,6 +143,9 @@ export default function AdminPanel() {
   const [giftMaxClaimsInput, setGiftMaxClaimsInput] = useState('20');
   const [creatingGiftCode, setCreatingGiftCode] = useState(false);
   const [busyGiftCodeId, setBusyGiftCodeId] = useState<string | null>(null);
+
+  const [supportWelcomeSms, setSupportWelcomeSms] = useState(DEFAULT_SUPPORT_WELCOME_SMS);
+  const [supportSmsCopied, setSupportSmsCopied] = useState(false);
 
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
@@ -2256,6 +2271,60 @@ export default function AdminPanel() {
                 </div>
               )}
             </form>
+
+            {/* Manual Support Welcome SMS (Copy & Paste only — not sent by bot) */}
+            <div className="mt-6 rounded-2xl border border-[#CBE6D0] bg-[#F4FAF5] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#DCFCE7] text-[#15803D]">
+                    <Headphones className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-xs font-extrabold text-[#0C2316]">
+                      Support Welcome SMS (Manual Copy)
+                    </h3>
+                    <p className="text-[11px] text-[#506C5B]">
+                      সাপোর্ট ইনবক্সে ইউজারদের ম্যানুয়ালি পাঠানোর জন্য বিশ্বস্ত ওয়েলকাম মেসেজ।
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSupportWelcomeSms(DEFAULT_SUPPORT_WELCOME_SMS)}
+                    className="rounded-lg border border-[#CBE6D0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#506C5B] hover:text-[#0C2316]"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(supportWelcomeSms);
+                        triggerHaptic('success');
+                        setSupportSmsCopied(true);
+                        showToast('success', 'Support Welcome SMS কপি হয়েছে!');
+                        window.setTimeout(() => setSupportSmsCopied(false), 1800);
+                      } catch {
+                        showToast('error', 'কপি করা যায়নি, টেক্সট সিলেক্ট করে কপি করুন।');
+                      }
+                    }}
+                    className="leaf-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold"
+                  >
+                    {supportSmsCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {supportSmsCopied ? 'Copied!' : 'Copy SMS'}
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                rows={8}
+                value={supportWelcomeSms}
+                onChange={(e) => setSupportWelcomeSms(e.target.value)}
+                aria-label="Manual Support Welcome SMS"
+                className="mt-3 w-full rounded-xl border border-[#CBE6D0] bg-white p-3.5 text-xs leading-relaxed text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+              />
+            </div>
           </section>
         )}
       </main>
