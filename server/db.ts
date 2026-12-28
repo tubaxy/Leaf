@@ -865,9 +865,9 @@ const SEED_TASKS: LocalDbTask[] = [
     id: 'adsgram-reward-1',
     title: 'Watch Reward Video',
     titleBn: 'ভিডিও অ্যাড দেখুন',
-    description: 'Watch the full sponsored video without closing early to earn ৳0.90 per ad.',
+    description: 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.',
     category: 'adsgram',
-    rewardBdt: 0.9,
+    rewardBdt: 1.0,
     dailyLimit: 100,
     cooldownSeconds: 15,
     actionUrl: null,
@@ -879,9 +879,9 @@ const SEED_TASKS: LocalDbTask[] = [
     id: 'ad-view-special',
     title: 'Ad View Special',
     titleBn: 'Ad View Special',
-    description: 'লিংক ভিজিট করে সহজেই ৳০.৯০ বোনাস জিতে নিন।',
+    description: 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।',
     category: 'social',
-    rewardBdt: 0.9,
+    rewardBdt: 2.0,
     dailyLimit: 4,
     cooldownSeconds: 7 * 60 * 60,
     actionUrl: 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2',
@@ -895,7 +895,7 @@ const SEED_TASKS: LocalDbTask[] = [
     titleBn: 'দৈনিক পাতা চেক-ইন',
     description: 'Claim your daily login bonus and keep your green streak growing.',
     category: 'daily',
-    rewardBdt: 0.9,
+    rewardBdt: 3.0,
     dailyLimit: 1,
     cooldownSeconds: 0,
     actionUrl: null,
@@ -999,7 +999,7 @@ function loadLocalDb(): LocalDbSchema {
             title: seed.title,
             titleBn: seed.titleBn,
             description: seed.description,
-            rewardBdt: 0.9,
+            rewardBdt: seed.rewardBdt,
             dailyLimit: 100,
           };
         }
@@ -1011,7 +1011,7 @@ function loadLocalDb(): LocalDbSchema {
         if ((t.id === 'daily-leaf-checkin' || t.id === 'sponsored-task-1') && seed) {
           return {
             ...t,
-            rewardBdt: 0.9,
+            rewardBdt: seed.rewardBdt,
           };
         }
         if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
@@ -1020,10 +1020,10 @@ function loadLocalDb(): LocalDbSchema {
             title: seed.title,
             titleBn: seed.titleBn,
             description: seed.description,
-            rewardBdt: 0.9,
+            rewardBdt: seed.rewardBdt,
           };
         }
-        return { ...t, rewardBdt: 0.9 };
+        return seed ? { ...t, rewardBdt: seed.rewardBdt } : t;
       });
     for (const seed of SEED_TASKS) {
       if (!sanitizedTasks.some((t) => t.id === seed.id)) {
@@ -1282,7 +1282,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     let effectiveTaskRows = (taskRows || []) as Array<Record<string, unknown>>;
     const tasksNeedSync = SEED_TASKS.filter((seed) => {
       const existing = effectiveTaskRows.find((t) => String(t.id) === seed.id);
-      return !existing || Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001;
+      return (
+        !existing ||
+        Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001 ||
+        String(existing.description || '') !== seed.description
+      );
     });
     if (tasksNeedSync.length > 0) {
       const { error: upsertErr } = await supabase.from('tasks').upsert(
@@ -3098,10 +3102,16 @@ function isMissingSupabaseGiftTable(
   return (
     err.code === '42P01' ||
     err.code === '42883' ||
+    err.code === '42703' ||
+    err.code === '42501' ||
     err.code === 'PGRST205' ||
+    err.code === 'PGRST204' ||
     err.code === 'PGRST202' ||
     msg.includes('could not find the table') ||
     msg.includes('could not find the function') ||
+    msg.includes('schema cache') ||
+    msg.includes('permission denied') ||
+    msg.includes('row-level security') ||
     msg.includes('does not exist')
   );
 }
@@ -3131,7 +3141,7 @@ export async function listAdminGiftCodes(): Promise<GiftCodeItem[]> {
       return data.map((r) => mapSupabaseGiftCode(r as Record<string, unknown>));
     }
     if (error && !isMissingSupabaseGiftTable(error)) {
-      console.error('Supabase gift_codes list error:', error.message);
+      console.error('Supabase gift_codes list error:', error.code, error.message);
     }
   }
 
@@ -3185,7 +3195,14 @@ export async function adminCreateGiftCode(input: {
         if (error.code === '23505') {
           return { ok: false, error: 'এই নামের গিফট কোড ইতিমধ্যে তৈরি করা আছে।' };
         }
-        return { ok: false, error: 'গিফট কোড তৈরি করা যায়নি।' };
+        console.error('Supabase gift_codes insert error:', error.code, error.message);
+        return {
+          ok: false,
+          error: `গিফট কোড তৈরি করা যায়নি (${error.code || 'DB'}): ${error.message || 'Unknown error'}`,
+        };
+      }
+      if (error) {
+        console.warn('Supabase gift_codes fallback to local file:', error.code, error.message);
       }
     }
 
