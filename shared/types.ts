@@ -92,6 +92,7 @@ export interface AppSettings {
   paymentGroupChatId?: string;
   globalNotice: string;
   autoPaymentPostsEnabled?: boolean;
+  minWithdrawReferrals?: number;
   updatedAt?: string;
 }
 

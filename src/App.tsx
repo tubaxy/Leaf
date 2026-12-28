@@ -165,7 +165,7 @@ export default function App() {
       titleBn: 'স্পনসরড চ্যানেল টাস্ক',
       description: '',
       category: 'adsgram' as const,
-      rewardBdt: 2.5,
+      rewardBdt: 0.9,
       dailyLimit: 10,
       completedToday: 0,
       cooldownSeconds: 10,
@@ -358,6 +358,8 @@ export default function App() {
             withdrawals={data.withdrawals}
             busy={withdrawBusy}
             isAdmin={data.isAdmin}
+            settings={data.settings}
+            onShareReferral={handleShareReferral}
             onWithdraw={handleWithdraw}
           />
         )}

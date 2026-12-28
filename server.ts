@@ -856,6 +856,10 @@ async function startServer() {
           typeof req.body?.autoPaymentPostsEnabled === 'boolean'
             ? req.body.autoPaymentPostsEnabled
             : undefined,
+        minWithdrawReferrals:
+          req.body?.minWithdrawReferrals !== undefined
+            ? Number(req.body.minWithdrawReferrals)
+            : undefined,
       });
       if (!result.ok) {
         res.status(400).json(result);

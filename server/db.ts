@@ -197,7 +197,14 @@ const EMPTY_APP_SETTINGS: AppSettings = {
   paymentGroupChatId: '',
   globalNotice: '',
   autoPaymentPostsEnabled: true,
+  minWithdrawReferrals: MIN_WITHDRAW_REFERRALS,
 };
+
+function sanitizeMinWithdrawReferrals(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return MIN_WITHDRAW_REFERRALS;
+  return Math.max(0, Math.min(50, Math.round(n)));
+}
 
 function sanitizeHttpUrl(raw: unknown): { ok: boolean; value: string } {
   if (typeof raw !== 'string') return { ok: true, value: '' };
@@ -708,6 +715,10 @@ function loadLocalSettings(): AppSettings {
       globalNotice: typeof parsed.globalNotice === 'string' ? parsed.globalNotice.trim().slice(0, 600) : '',
       autoPaymentPostsEnabled:
         typeof parsed.autoPaymentPostsEnabled === 'boolean' ? parsed.autoPaymentPostsEnabled : true,
+      minWithdrawReferrals:
+        parsed.minWithdrawReferrals !== undefined
+          ? sanitizeMinWithdrawReferrals(parsed.minWithdrawReferrals)
+          : MIN_WITHDRAW_REFERRALS,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
     };
   } catch {
@@ -751,6 +762,10 @@ export async function getAppSettings(): Promise<AppSettings> {
             typeof data.auto_payment_posts_enabled === 'boolean'
               ? data.auto_payment_posts_enabled
               : local.autoPaymentPostsEnabled ?? true,
+          minWithdrawReferrals:
+            data.min_withdraw_referrals !== undefined && data.min_withdraw_referrals !== null
+              ? sanitizeMinWithdrawReferrals(data.min_withdraw_referrals)
+              : local.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS,
           updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
         };
       }
@@ -781,10 +796,15 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
     return { ok: false, error: 'Payment Group Chat ID must be numeric (-100...) or @username' };
   }
 
+  const prevLocal = loadLocalSettings();
   const globalNotice =
     typeof input.globalNotice === 'string' ? input.globalNotice.trim().slice(0, 600) : '';
   const autoPaymentPostsEnabled =
     typeof input.autoPaymentPostsEnabled === 'boolean' ? input.autoPaymentPostsEnabled : true;
+  const minWithdrawReferrals =
+    input.minWithdrawReferrals !== undefined
+      ? sanitizeMinWithdrawReferrals(input.minWithdrawReferrals)
+      : prevLocal.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS;
   const updatedAt = new Date().toISOString();
   const nextSettings: AppSettings = {
     supportUrl: support.value,
@@ -794,6 +814,7 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
     paymentGroupChatId: paymentChat.value,
     globalNotice,
     autoPaymentPostsEnabled,
+    minWithdrawReferrals,
     updatedAt,
   };
 
@@ -812,6 +833,7 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
           payment_group_chat_id: nextSettings.paymentGroupChatId,
           global_notice: nextSettings.globalNotice,
           auto_payment_posts_enabled: nextSettings.autoPaymentPostsEnabled,
+          min_withdraw_referrals: nextSettings.minWithdrawReferrals,
           updated_at: updatedAt,
         },
         { onConflict: 'id' },
@@ -843,9 +865,9 @@ const SEED_TASKS: LocalDbTask[] = [
     id: 'adsgram-reward-1',
     title: 'Watch Reward Video',
     titleBn: 'ভিডিও অ্যাড দেখুন',
-    description: 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.',
+    description: 'Watch the full sponsored video without closing early to earn ৳0.90 per ad.',
     category: 'adsgram',
-    rewardBdt: 1.0,
+    rewardBdt: 0.9,
     dailyLimit: 100,
     cooldownSeconds: 15,
     actionUrl: null,
@@ -857,9 +879,9 @@ const SEED_TASKS: LocalDbTask[] = [
     id: 'ad-view-special',
     title: 'Ad View Special',
     titleBn: 'Ad View Special',
-    description: 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।',
+    description: 'লিংক ভিজিট করে সহজেই ৳০.৯০ বোনাস জিতে নিন।',
     category: 'social',
-    rewardBdt: 2.0,
+    rewardBdt: 0.9,
     dailyLimit: 4,
     cooldownSeconds: 7 * 60 * 60,
     actionUrl: 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2',
@@ -873,7 +895,7 @@ const SEED_TASKS: LocalDbTask[] = [
     titleBn: 'দৈনিক পাতা চেক-ইন',
     description: 'Claim your daily login bonus and keep your green streak growing.',
     category: 'daily',
-    rewardBdt: 3.0,
+    rewardBdt: 0.9,
     dailyLimit: 1,
     cooldownSeconds: 0,
     actionUrl: null,
@@ -887,7 +909,7 @@ const SEED_TASKS: LocalDbTask[] = [
     titleBn: 'স্পনসরড চ্যানেল টাস্ক',
     description: 'Join or open a partner task inside Telegram to earn Taka automatically.',
     category: 'adsgram',
-    rewardBdt: 2.5,
+    rewardBdt: 0.9,
     dailyLimit: 10,
     cooldownSeconds: 10,
     actionUrl: null,
@@ -977,7 +999,7 @@ function loadLocalDb(): LocalDbSchema {
             title: seed.title,
             titleBn: seed.titleBn,
             description: seed.description,
-            rewardBdt: 1.0,
+            rewardBdt: 0.9,
             dailyLimit: 100,
           };
         }
@@ -986,10 +1008,22 @@ function loadLocalDb(): LocalDbSchema {
             ...seed,
           };
         }
-        if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
-          return { ...t, title: seed.title, titleBn: seed.titleBn, description: seed.description };
+        if ((t.id === 'daily-leaf-checkin' || t.id === 'sponsored-task-1') && seed) {
+          return {
+            ...t,
+            rewardBdt: 0.9,
+          };
         }
-        return t;
+        if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
+          return {
+            ...t,
+            title: seed.title,
+            titleBn: seed.titleBn,
+            description: seed.description,
+            rewardBdt: 0.9,
+          };
+        }
+        return { ...t, rewardBdt: 0.9 };
       });
     for (const seed of SEED_TASKS) {
       if (!sanitizedTasks.some((t) => t.id === seed.id)) {
@@ -1246,23 +1280,26 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       ]);
 
     let effectiveTaskRows = (taskRows || []) as Array<Record<string, unknown>>;
-    const adViewSeed = SEED_TASKS.find((s) => s.id === 'ad-view-special');
-    if (adViewSeed && !effectiveTaskRows.some((t) => String(t.id) === adViewSeed.id)) {
+    const tasksNeedSync = SEED_TASKS.filter((seed) => {
+      const existing = effectiveTaskRows.find((t) => String(t.id) === seed.id);
+      return !existing || Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001;
+    });
+    if (tasksNeedSync.length > 0) {
       const { error: upsertErr } = await supabase.from('tasks').upsert(
-        {
-          id: adViewSeed.id,
-          title: adViewSeed.title,
-          title_bn: adViewSeed.titleBn,
-          description: adViewSeed.description,
-          category: adViewSeed.category,
-          reward_bdt: adViewSeed.rewardBdt,
-          daily_limit: adViewSeed.dailyLimit,
-          cooldown_seconds: adViewSeed.cooldownSeconds,
-          action_url: adViewSeed.actionUrl,
-          adsgram_block_id: adViewSeed.adsgramBlockId,
-          sort_order: adViewSeed.sortOrder,
+        tasksNeedSync.map((seed) => ({
+          id: seed.id,
+          title: seed.title,
+          title_bn: seed.titleBn,
+          description: seed.description,
+          category: seed.category,
+          reward_bdt: seed.rewardBdt,
+          daily_limit: seed.dailyLimit,
+          cooldown_seconds: seed.cooldownSeconds,
+          action_url: seed.actionUrl,
+          adsgram_block_id: seed.adsgramBlockId,
+          sort_order: seed.sortOrder,
           is_active: true,
-        },
+        })),
         { onConflict: 'id' },
       );
       if (!upsertErr) {
@@ -1568,27 +1605,28 @@ export async function completeTaskForUser(
     const supabase = getSupabase();
     const { data: userRow } = await supabase
       .from('users')
-      .select('id, is_banned')
+      .select('id, is_banned, ads_watched')
       .eq('telegram_id', telegramId)
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
     if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
+    const beforeAdsWatched = Number(userRow.ads_watched ?? 0);
 
-    const adViewSeed = SEED_TASKS.find((s) => s.id === 'ad-view-special');
-    if (adViewSeed && taskId === adViewSeed.id) {
+    const matchedSeed = SEED_TASKS.find((s) => s.id === taskId);
+    if (matchedSeed) {
       await supabase.from('tasks').upsert(
         {
-          id: adViewSeed.id,
-          title: adViewSeed.title,
-          title_bn: adViewSeed.titleBn,
-          description: adViewSeed.description,
-          category: adViewSeed.category,
-          reward_bdt: adViewSeed.rewardBdt,
-          daily_limit: adViewSeed.dailyLimit,
-          cooldown_seconds: adViewSeed.cooldownSeconds,
-          action_url: adViewSeed.actionUrl,
-          adsgram_block_id: adViewSeed.adsgramBlockId,
-          sort_order: adViewSeed.sortOrder,
+          id: matchedSeed.id,
+          title: matchedSeed.title,
+          title_bn: matchedSeed.titleBn,
+          description: matchedSeed.description,
+          category: matchedSeed.category,
+          reward_bdt: matchedSeed.rewardBdt,
+          daily_limit: matchedSeed.dailyLimit,
+          cooldown_seconds: matchedSeed.cooldownSeconds,
+          action_url: matchedSeed.actionUrl,
+          adsgram_block_id: matchedSeed.adsgramBlockId,
+          sort_order: matchedSeed.sortOrder,
           is_active: true,
         },
         { onConflict: 'id' },
@@ -1624,6 +1662,23 @@ export async function completeTaskForUser(
     if (error || !result?.ok) {
       return { ok: false, error: result?.error || 'Could not complete task.' };
     }
+
+    // Ensure every completed task increments ads_watched (without double-counting if RPC already did)
+    const { data: afterRow } = await supabase
+      .from('users')
+      .select('ads_watched')
+      .eq('id', userRow.id)
+      .maybeSingle();
+    if (afterRow && Number(afterRow.ads_watched ?? 0) <= beforeAdsWatched) {
+      await supabase
+        .from('users')
+        .update({
+          ads_watched: beforeAdsWatched + 1,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', userRow.id);
+    }
+
     const payload = await ensureUserAndBootstrap({ telegramId });
     return { ok: true, rewardBdt: Number(result.reward_bdt), payload };
   }
@@ -1670,7 +1725,7 @@ export async function completeTaskForUser(
   user.balanceBdt = Number((user.balanceBdt + task.rewardBdt).toFixed(2));
   user.totalEarnedBdt = Number((user.totalEarnedBdt + task.rewardBdt).toFixed(2));
   user.tasksCompleted += 1;
-  if (task.category === 'adsgram') user.adsWatched += 1;
+  user.adsWatched += 1;
   if (task.category === 'daily') user.leafStreak += 1;
   user.treeXp += task.category === 'adsgram' ? 25 : 40;
   user.treeStage = Math.min(5, Math.max(1, 1 + Math.floor(user.treeXp / 180)));
@@ -1703,6 +1758,7 @@ export async function createWithdrawalForUser(
 
   const receiveLabel = formatReceiveLabel(method, normalizedAmount);
   const settings = await getAppSettings();
+  const requiredReferrals = sanitizeMinWithdrawReferrals(settings.minWithdrawReferrals);
   const joinCheck = await verifyRequiredChannelsJoined(telegramId, settings);
   if (!joinCheck.ok) {
     return { ok: false, error: joinCheck.error };
@@ -1717,10 +1773,11 @@ export async function createWithdrawalForUser(
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
     if (userRow.is_banned) return { ok: false, error: 'Your account has been suspended.' };
-    if (!isAdmin && Number(userRow.referral_count ?? 0) < MIN_WITHDRAW_REFERRALS) {
+    const userRefCount = Number(userRow.referral_count ?? 0);
+    if (!isAdmin && requiredReferrals > 0 && userRefCount < requiredReferrals) {
       return {
         ok: false,
-        error: `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw.`,
+        error: `উইথড্র করতে কমপক্ষে ${requiredReferrals}টি সফল রেফারেল প্রয়োজন (আপনার রেফার: ${userRefCount}/${requiredReferrals})।`,
       };
     }
 
@@ -1732,8 +1789,9 @@ export async function createWithdrawalForUser(
       p_receive_label: receiveLabel,
     });
 
+    const allowReferralBypassInRpc = isAdmin || userRefCount >= requiredReferrals;
     const referralBlockedInRpc =
-      isAdmin &&
+      allowReferralBypassInRpc &&
       result &&
       !result.ok &&
       typeof result.error === 'string' &&
@@ -1796,10 +1854,10 @@ export async function createWithdrawalForUser(
   const user = db.users.find((u) => u.telegramId === telegramId);
   if (!user) return { ok: false, error: 'User not found.' };
   if (user.isBanned) return { ok: false, error: 'Your account has been suspended.' };
-  if (!isAdmin && user.referralCount < MIN_WITHDRAW_REFERRALS) {
+  if (!isAdmin && requiredReferrals > 0 && user.referralCount < requiredReferrals) {
     return {
       ok: false,
-      error: `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw.`,
+      error: `উইথড্র করতে কমপক্ষে ${requiredReferrals}টি সফল রেফারেল প্রয়োজন (আপনার রেফার: ${user.referralCount}/${requiredReferrals})।`,
     };
   }
 
@@ -2232,8 +2290,6 @@ export async function claimBirdMysteryBoxForUser(telegramId: number): Promise<{
 // Admin Panel Data & Actions
 // =====================================================================
 
-const AD_TASK_IDS = new Set(['adsgram-reward-1', 'adsgram-reward-2', 'sponsored-task-1']);
-
 function mapAdminUserRow(row: Record<string, unknown>): AdminUserRow {
   return {
     id: String(row.id),
@@ -2275,8 +2331,7 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
       supabase
         .from('task_completions')
         .select('id', { count: 'exact', head: true })
-        .eq('completed_date', today)
-        .in('task_id', Array.from(AD_TASK_IDS)),
+        .eq('completed_date', today),
       supabase
         .from('withdrawals')
         .select(
@@ -2354,9 +2409,7 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
   const totalUsers = db.users.length;
   const todayUsers = db.users.filter((u) => u.createdAt.slice(0, 10) === today).length;
   const totalAdsWatched = db.users.reduce((sum, u) => sum + Number(u.adsWatched || 0), 0);
-  const todayAdsWatched = db.completions.filter(
-    (c) => c.completedDate === today && AD_TASK_IDS.has(c.taskId),
-  ).length;
+  const todayAdsWatched = db.completions.filter((c) => c.completedDate === today).length;
 
   const filteredUsers = cleanSearch
     ? db.users.filter((u) => String(u.telegramId).includes(cleanSearch))

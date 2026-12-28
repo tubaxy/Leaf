@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  MIN_WITHDRAW_REFERRALS,
   WITHDRAW_METHODS,
   type AdminBroadcastJob,
   type AdminOverviewPayload,
@@ -102,6 +103,7 @@ export default function AdminPanel() {
     paymentGroupChatId: '',
     globalNotice: '',
     autoPaymentPostsEnabled: true,
+    minWithdrawReferrals: MIN_WITHDRAW_REFERRALS,
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingGroupPost, setTestingGroupPost] = useState(false);
@@ -187,6 +189,10 @@ export default function AdminPanel() {
               typeof json.settings.autoPaymentPostsEnabled === 'boolean'
                 ? json.settings.autoPaymentPostsEnabled
                 : true,
+            minWithdrawReferrals:
+              typeof json.settings.minWithdrawReferrals === 'number'
+                ? json.settings.minWithdrawReferrals
+                : MIN_WITHDRAW_REFERRALS,
           });
         }
       } catch {
@@ -246,6 +252,10 @@ export default function AdminPanel() {
                     typeof ovJson.settings.autoPaymentPostsEnabled === 'boolean'
                       ? ovJson.settings.autoPaymentPostsEnabled
                       : true,
+                  minWithdrawReferrals:
+                    typeof ovJson.settings.minWithdrawReferrals === 'number'
+                      ? ovJson.settings.minWithdrawReferrals
+                      : MIN_WITHDRAW_REFERRALS,
                 });
               }
             }
@@ -2103,6 +2113,41 @@ export default function AdminPanel() {
                   placeholder="Leave empty to disable popup notice..."
                   className="w-full rounded-xl border border-[#CBE6D0] bg-white p-3.5 text-sm leading-relaxed text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
                 />
+              </div>
+
+              <div className="rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <label
+                      htmlFor="setting-min-referrals"
+                      className="flex items-center gap-1.5 text-xs font-bold text-[#0C2316]"
+                    >
+                      <Users className="h-3.5 w-3.5 text-[#15803D]" />
+                      উইথড্র করতে ন্যূনতম রেফারেল (Min Withdraw Referrals)
+                    </label>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#506C5B]">
+                      উইথড্র রিকোয়েস্ট পাঠাতে ইউজারের কমপক্ষে এতটি সফল রেফারেল থাকতে হবে (ডিফল্ট: ৪)।
+                    </p>
+                  </div>
+                  <input
+                    id="setting-min-referrals"
+                    type="number"
+                    min={0}
+                    max={50}
+                    step={1}
+                    value={settingsForm.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setSettingsForm((prev) => ({
+                        ...prev,
+                        minWithdrawReferrals: Number.isFinite(val)
+                          ? Math.max(0, Math.min(50, Math.round(val)))
+                          : 0,
+                      }));
+                    }}
+                    className="h-10 w-24 shrink-0 rounded-xl border border-[#CBE6D0] bg-white px-3 text-center font-mono text-sm font-extrabold text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                  />
+                </div>
               </div>
 
               <div className="flex items-start justify-between gap-4 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5">

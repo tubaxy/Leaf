@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, CheckCircle2, Clock, Sparkles, Wallet, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Clock, Share2, ShieldCheck, Sparkles, Users, Wallet, X } from 'lucide-react';
 import {
   MIN_WITHDRAW_BDT,
   MIN_WITHDRAW_REFERRALS,
@@ -7,6 +7,7 @@ import {
   WITHDRAW_METHODS,
   formatReceiveLabel,
   maskAccountNumber,
+  type AppSettings,
   type UserProfile,
   type WithdrawMethodConfig,
   type WithdrawMethodId,
@@ -20,6 +21,8 @@ interface WithdrawViewProps {
   withdrawals: WithdrawalEntry[];
   busy: boolean;
   isAdmin?: boolean;
+  settings?: AppSettings;
+  onShareReferral?: () => void;
   onWithdraw: (method: WithdrawMethodId, amountBdt: number, accountNumber: string) => Promise<boolean>;
 }
 
@@ -30,6 +33,8 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
   withdrawals,
   busy,
   isAdmin = false,
+  settings,
+  onShareReferral,
   onWithdraw,
 }) => {
   const [selectedId, setSelectedId] = useState<WithdrawMethodId>('bkash');
@@ -43,6 +48,15 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
     maskedAccount: string;
   } | null>(null);
 
+  const requiredReferrals = Math.max(
+    0,
+    Math.min(50, Math.round(settings?.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS)),
+  );
+  const missingReferrals = Math.max(0, requiredReferrals - user.referralCount);
+  const referralReady = isAdmin || requiredReferrals === 0 || user.referralCount >= requiredReferrals;
+  const referralProgressPct =
+    requiredReferrals > 0 ? Math.min(100, Math.round((user.referralCount / requiredReferrals) * 100)) : 100;
+
   const method = WITHDRAW_METHODS.find((m) => m.id === selectedId) || WITHDRAW_METHODS[0];
   const numericAmount = Number(amountInput) || 0;
   const receivePreview = numericAmount > 0 ? formatReceiveLabel(method.id, numericAmount) : '—';
@@ -55,9 +69,9 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
       setLocalError(`Minimum withdrawal for ${method.name} is ৳${method.minBdt}.`);
       return;
     }
-    if (!isAdmin && user.referralCount < MIN_WITHDRAW_REFERRALS) {
+    if (!isAdmin && requiredReferrals > 0 && user.referralCount < requiredReferrals) {
       setLocalError(
-        `Minimum ${MIN_WITHDRAW_REFERRALS} referrals required to withdraw (আপনার রেফার: ${user.referralCount}/${MIN_WITHDRAW_REFERRALS}).`,
+        `উইথড্র করতে কমপক্ষে ${requiredReferrals}টি সফল রেফারেল প্রয়োজন (আপনার রেফার: ${user.referralCount}/${requiredReferrals})।`,
       );
       return;
     }
@@ -203,23 +217,75 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
         </div>
 
         {/* Withdrawal Requirement & Rate Summary */}
-        <div className="relative z-10 space-y-1.5 rounded-xl border border-[#CBE4D0] bg-gradient-to-r from-[#F4FBF5] to-[#E6F6EA] px-4 py-3">
+        <div
+          className={`relative z-10 space-y-2.5 rounded-2xl border px-4 py-3.5 ${
+            referralReady
+              ? 'border-[#CBE4D0] bg-gradient-to-r from-[#F4FBF5] to-[#E6F6EA]'
+              : 'border-[#F5D799] bg-gradient-to-r from-[#FFFDF4] to-[#FEF5DC]'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0C2316]">
-              {isAdmin
-                ? `Min Withdraw ৳${MIN_WITHDRAW_BDT} · Admin (No Ref Required)`
-                : `Min Withdraw ৳${MIN_WITHDRAW_BDT} · Need ${MIN_WITHDRAW_REFERRALS} Referrals`}
-            </span>
+            <div className="flex items-center gap-2 text-xs font-extrabold text-[#0C2316]">
+              {isAdmin ? (
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#15803D]" />
+              ) : (
+                <Users className={`h-4 w-4 shrink-0 ${referralReady ? 'text-[#15803D]' : 'text-[#B45309]'}`} />
+              )}
+              <span>
+                {isAdmin
+                  ? `সর্বনিম্ন উইথড্র ৳${MIN_WITHDRAW_BDT} · সাধারণ ইউজারদের ${requiredReferrals}টি রেফার লাগবে`
+                  : requiredReferrals > 0
+                    ? `সর্বনিম্ন উইথড্র ৳${MIN_WITHDRAW_BDT} · ${requiredReferrals}টি রেফারেল প্রয়োজন`
+                    : `সর্বনিম্ন উইথড্র ৳${MIN_WITHDRAW_BDT}`}
+              </span>
+            </div>
             <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
-                isAdmin || user.referralCount >= MIN_WITHDRAW_REFERRALS
-                  ? 'bg-[#DCFCE7] text-[#15803D]'
-                  : 'bg-[#FEF3C7] text-[#B45309]'
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                referralReady ? 'bg-[#DCFCE7] text-[#15803D]' : 'bg-[#FDE68A] text-[#92400E]'
               }`}
             >
-              {isAdmin ? 'Admin ✓' : `Ref: ${user.referralCount}/${MIN_WITHDRAW_REFERRALS}`}
+              {isAdmin
+                ? 'Admin ✓'
+                : requiredReferrals > 0
+                  ? `রেফার: ${user.referralCount}/${requiredReferrals}`
+                  : 'রেডি ✓'}
             </span>
           </div>
+
+          {!isAdmin && requiredReferrals > 0 && (
+            <div className="space-y-2">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/80 ring-1 ring-black/5">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    referralReady ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                  }`}
+                  style={{ width: `${referralProgressPct}%` }}
+                />
+              </div>
+              {missingReferrals > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#92400E]">
+                  <span>
+                    উইথড্র আনলক করতে আরও <b>{missingReferrals}টি</b> সফল রেফারেল করুন।
+                  </span>
+                  {onShareReferral && (
+                    <button
+                      type="button"
+                      onClick={onShareReferral}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#D97706] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-[#B45309]"
+                    >
+                      <Share2 className="h-3 w-3" />
+                      এখনই রেফার করুন
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] font-bold text-[#15803D]">
+                  রেফারেল শর্ত পূরণ হয়েছে ✓ — আপনি এখন উইথড্র করতে পারবেন।
+                </p>
+              )}
+            </div>
+          )}
+
           {method.id === 'binance' && (
             <div className="flex items-center justify-between border-t border-[#D2E8D6] pt-1.5 text-[11px] font-medium text-[#B45309] tabular-nums">
               <span>Estimated USDT</span>

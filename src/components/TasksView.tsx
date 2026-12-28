@@ -93,7 +93,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {adsgramTaskBlockId && (
         <SponsoredTaskCard
           blockId={adsgramTaskBlockId}
-          rewardBdt={sponsoredMeta?.rewardBdt ?? 2.5}
+          rewardBdt={sponsoredMeta?.rewardBdt ?? 0.9}
           onReward={onSponsoredTaskReward}
         />
       )}

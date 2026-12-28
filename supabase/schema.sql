@@ -156,7 +156,7 @@ begin
   update public.users
   set balance_bdt = balance_bdt + v_task.reward_bdt,
       total_earned_bdt = total_earned_bdt + v_task.reward_bdt,
-      ads_watched = ads_watched + case when v_task.category = 'adsgram' then 1 else 0 end,
+      ads_watched = ads_watched + 1,
       tasks_completed = tasks_completed + 1,
       tree_xp = v_new_xp,
       tree_stage = v_new_stage,
@@ -287,10 +287,10 @@ where id in ('adsgram-reward-2', 'join-official-channel', 'join-community-group'
 
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
-  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 100, 15, null, '66932', 1),
-  ('ad-view-special', 'Ad View Special', 'Ad View Special', 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।', 'social', 2.00, 4, 25200, 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2', null, 2),
-  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তরু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 3),
-  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 2.50, 10, 10, null, 'task-66933', 4)
+  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳0.90 per ad.', 'adsgram', 0.90, 100, 15, null, '66932', 1),
+  ('ad-view-special', 'Ad View Special', 'Ad View Special', 'লিংক ভিজিট করে সহজেই ৳০.৯০ বোনাস জিতে নিন।', 'social', 0.90, 4, 25200, 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2', null, 2),
+  ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তরু every day to collect your fresh leaf reward.', 'daily', 0.90, 1, 0, null, null, 3),
+  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 0.90, 10, 10, null, 'task-66933', 4)
 on conflict (id) do update set
   title = excluded.title,
   title_bn = excluded.title_bn,
@@ -323,12 +323,14 @@ create table if not exists public.app_settings (
   payment_group_chat_id text not null default '',
   global_notice text not null default '',
   auto_payment_posts_enabled boolean not null default true,
+  min_withdraw_referrals integer not null default 4,
   updated_at timestamptz not null default now()
 );
 
 alter table public.app_settings add column if not exists channel_chat_id text not null default '';
 alter table public.app_settings add column if not exists payment_group_chat_id text not null default '';
 alter table public.app_settings add column if not exists auto_payment_posts_enabled boolean not null default true;
+alter table public.app_settings add column if not exists min_withdraw_referrals integer not null default 4;
 
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
