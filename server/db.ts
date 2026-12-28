@@ -968,6 +968,22 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
   return { ok: true, settings: nextSettings };
 }
 
+function normalizeVideoBlockId(raw: unknown, fallback = '66932'): string {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (/^\d+$/.test(clean) && clean !== '1234') return clean;
+  if (/^int-\d+$/i.test(clean) && clean.toLowerCase() !== 'int-1234') {
+    return clean.toLowerCase();
+  }
+  return fallback;
+}
+
+function normalizeTaskBlockId(raw: unknown, fallback = 'task-66933'): string {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (/^task-\d+$/i.test(clean)) return clean.toLowerCase();
+  if (/^\d+$/.test(clean)) return `task-${clean}`;
+  return fallback;
+}
+
 const SEED_TASKS: LocalDbTask[] = [
   {
     id: 'adsgram-reward-1',
@@ -979,7 +995,10 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 100,
     cooldownSeconds: 15,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_BLOCK_ID || '66932',
+    adsgramBlockId: normalizeVideoBlockId(
+      process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID,
+      '66932',
+    ),
     sortOrder: 1,
     isActive: true,
   },
@@ -1021,7 +1040,7 @@ const SEED_TASKS: LocalDbTask[] = [
     dailyLimit: 10,
     cooldownSeconds: 10,
     actionUrl: null,
-    adsgramBlockId: process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933',
+    adsgramBlockId: normalizeTaskBlockId(process.env.ADSGRAM_TASK_BLOCK_ID, 'task-66933'),
     sortOrder: 4,
     isActive: true,
   },
@@ -1109,6 +1128,7 @@ function loadLocalDb(): LocalDbSchema {
             description: seed.description,
             rewardBdt: seed.rewardBdt,
             dailyLimit: 100,
+            adsgramBlockId: normalizeVideoBlockId(t.adsgramBlockId, seed.adsgramBlockId || '66932'),
           };
         }
         if (t.id === 'ad-view-special' && seed) {
@@ -1116,10 +1136,20 @@ function loadLocalDb(): LocalDbSchema {
             ...seed,
           };
         }
-        if ((t.id === 'daily-leaf-checkin' || t.id === 'sponsored-task-1') && seed) {
+        if (t.id === 'daily-leaf-checkin' && seed) {
           return {
             ...t,
             rewardBdt: seed.rewardBdt,
+          };
+        }
+        if (t.id === 'sponsored-task-1' && seed) {
+          return {
+            ...t,
+            rewardBdt: seed.rewardBdt,
+            adsgramBlockId: normalizeTaskBlockId(
+              t.adsgramBlockId,
+              seed.adsgramBlockId || 'task-66933',
+            ),
           };
         }
         if (seed && /adsgram|অ্যাডসগ্রাম/i.test(`${t.title} ${t.titleBn} ${t.description}`)) {
@@ -1251,9 +1281,15 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
   const miniAppShortName =
     (process.env.TELEGRAM_MINI_APP_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
-  const adsgramBlockId = (process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID || '66932').trim();
-  const adsgramBlockId2 = (process.env.ADSGRAM_BLOCK_ID_2 || adsgramBlockId).trim();
-  const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933').trim();
+  const adsgramBlockId = normalizeVideoBlockId(
+    process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID,
+    '66932',
+  );
+  const adsgramBlockId2 = normalizeVideoBlockId(process.env.ADSGRAM_BLOCK_ID_2, adsgramBlockId);
+  const adsgramTaskBlockId = normalizeTaskBlockId(
+    process.env.ADSGRAM_TASK_BLOCK_ID,
+    'task-66933',
+  );
   let referralJustApplied = false;
   let referralCancelled = false;
   const rawReferralCode = (input.referralCode?.trim() || '').replace(/^ref_/i, '');
@@ -1394,11 +1430,22 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     let effectiveTaskRows = (taskRows || []) as Array<Record<string, unknown>>;
     const tasksNeedSync = SEED_TASKS.filter((seed) => {
       const existing = effectiveTaskRows.find((t) => String(t.id) === seed.id);
-      return (
-        !existing ||
-        Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001 ||
-        String(existing.description || '') !== seed.description
-      );
+      if (!existing) return true;
+      if (Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001) return true;
+      if (String(existing.description || '') !== seed.description) return true;
+      if (
+        seed.id === 'adsgram-reward-1' &&
+        normalizeVideoBlockId(existing.adsgram_block_id, '') === ''
+      ) {
+        return true;
+      }
+      if (
+        seed.id === 'sponsored-task-1' &&
+        !/^task-\d+$/i.test(String(existing.adsgram_block_id || '').trim())
+      ) {
+        return true;
+      }
+      return false;
     });
     if (tasksNeedSync.length > 0) {
       const { error: upsertErr } = await supabase.from('tasks').upsert(
@@ -1479,11 +1526,15 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         cooldownSeconds,
         nextAvailableAt,
         actionUrl: t.action_url ? String(t.action_url) : null,
-        adsgramBlockId: t.adsgram_block_id
-          ? String(t.adsgram_block_id)
-          : id === 'adsgram-reward-2'
-            ? adsgramBlockId2
-            : adsgramBlockId,
+        adsgramBlockId:
+          id === 'sponsored-task-1'
+            ? normalizeTaskBlockId(t.adsgram_block_id, adsgramTaskBlockId)
+            : t.category === 'adsgram'
+              ? normalizeVideoBlockId(
+                  t.adsgram_block_id,
+                  id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId,
+                )
+              : null,
       };
     });
 
@@ -1657,7 +1708,14 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         nextAvailableAt,
         actionUrl: t.actionUrl,
         adsgramBlockId:
-          t.adsgramBlockId || (t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId),
+          t.id === 'sponsored-task-1'
+            ? normalizeTaskBlockId(t.adsgramBlockId, adsgramTaskBlockId)
+            : t.category === 'adsgram'
+              ? normalizeVideoBlockId(
+                  t.adsgramBlockId,
+                  t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId,
+                )
+              : null,
       };
     });
 

@@ -26,7 +26,12 @@ import {
 import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import { redeemGiftCode } from '../lib/api.ts';
-import { openExternalLink, triggerHaptic } from '../lib/telegram.ts';
+import {
+  isValidAdsgramVideoBlockId,
+  openExternalLink,
+  triggerHaptic,
+} from '../lib/telegram.ts';
+import { reloadAdsgramSdkScript } from '../lib/adguard.ts';
 
 interface HomeViewProps {
   user: UserProfile;
@@ -77,6 +82,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
       return;
     }
     setAdSdkTimedOut(false);
+    void reloadAdsgramSdkScript().then((loaded) => {
+      if (loaded || window.Adsgram) {
+        setAdSdkReady(true);
+      }
+    });
     const interval = window.setInterval(() => {
       if (window.Adsgram) {
         setAdSdkReady(true);
@@ -105,9 +115,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const supportUrl = safeHttpUrl(settings?.supportUrl);
   const hasCommunityLinks = Boolean(channelUrl || paymentGroupUrl || supportUrl);
 
-  const primaryAdTask = tasks.find(
-    (t) => t.category === 'adsgram' && t.completedToday < t.dailyLimit,
+  const videoAdTasks = tasks.filter(
+    (t) =>
+      t.category === 'adsgram' &&
+      t.id !== 'sponsored-task-1' &&
+      !(t.adsgramBlockId || '').trim().toLowerCase().startsWith('task-') &&
+      (!t.adsgramBlockId || isValidAdsgramVideoBlockId(t.adsgramBlockId)),
   );
+  const primaryAdTask = videoAdTasks.find((t) => t.completedToday < t.dailyLimit) || null;
+  const allVideoAdsDoneToday = videoAdTasks.length > 0 && !primaryAdTask;
 
   const inviteLink = buildReferralLink(botUsername, miniAppShortName, user.referralCode);
 
@@ -249,7 +265,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 disabled={isAdBusy}
-                onClick={() => (primaryAdTask ? onStartTask(primaryAdTask) : onNavigate('tasks'))}
+                onClick={() => {
+                  if (primaryAdTask) {
+                    onStartTask(primaryAdTask);
+                  } else {
+                    if (allVideoAdsDoneToday) {
+                      onNotify?.(
+                        'success',
+                        'আজকের সব ভিডিও অ্যাড দেখা শেষ! Tasks থেকে বাকি টাস্ক দেখুন।',
+                      );
+                    }
+                    onNavigate('tasks');
+                  }
+                }}
                 className="leaf-btn-primary flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap disabled:opacity-75"
               >
                 {showAdLoading ? (

@@ -93,21 +93,37 @@ async function waitForAdsgramSdk(timeoutMs = 3500): Promise<boolean> {
   return false;
 }
 
+export function isValidAdsgramVideoBlockId(blockId?: string | null): boolean {
+  const clean = (blockId || '').trim();
+  return /^(int-)?\d+$/i.test(clean) && clean.toLowerCase() !== 'int-1234';
+}
+
+export function normalizeAdsgramVideoBlockId(blockId?: string | null): string {
+  const clean = (blockId || '').trim();
+  if (!clean || clean.toLowerCase() === 'int-1234') return '';
+  if (/^\d+$/.test(clean)) return clean;
+  if (/^int-\d+$/i.test(clean)) return clean.toLowerCase();
+  return '';
+}
+
 /**
  * Displays a real Adsgram rewarded video/interstitial ad inside Telegram WebApp.
  * Never falls back to a fake timer payout when a real ad fails, is skipped, or
- * has no fill.
+ * has no fill, and never passes non-video blockIds (such as `task-XXXX`) to
+ * `window.Adsgram.init`.
  */
 export async function tryShowAdsgramSdk(
   blockId: string,
+  fallbackBlockId?: string | null,
 ): Promise<{
   usedSdk: boolean;
   done: boolean;
   reason?: 'unconfigured' | 'outside_telegram' | 'adblock';
   message?: string;
 }> {
-  const cleanBlockId = blockId.trim();
-  if (!cleanBlockId || cleanBlockId === 'int-1234') {
+  const cleanBlockId =
+    normalizeAdsgramVideoBlockId(blockId) || normalizeAdsgramVideoBlockId(fallbackBlockId);
+  if (!cleanBlockId) {
     return { usedSdk: false, done: false, reason: 'unconfigured' };
   }
 
@@ -128,35 +144,56 @@ export async function tryShowAdsgramSdk(
       };
     }
     loaded = await reloadAdsgramSdkScript();
+    if (loaded && !window.Adsgram) {
+      loaded = await waitForAdsgramSdk(2000);
+    }
   }
 
   if (!loaded || !window.Adsgram) {
     return {
       usedSdk: true,
       done: false,
-      message: 'Video service is still loading. Please try again in a moment.',
+      message: 'অ্যাড লোড হচ্ছে — কয়েক সেকেন্ড পর আবার চেষ্টা করুন।',
     };
   }
 
   try {
     const controller = window.Adsgram.init({ blockId: cleanBlockId, debug: false });
     const res = await controller.show();
+    if (res?.done) {
+      return { usedSdk: true, done: true, message: '' };
+    }
+
     const rawMsg = typeof res?.description === 'string' ? res.description : '';
+    if (res?.error && (!rawMsg || /fetch|network|error|failed|load|blocked/i.test(rawMsg))) {
+      const dnsCheck = await checkAdGuardDnsBlock();
+      if (dnsCheck.blocked) {
+        return {
+          usedSdk: false,
+          done: false,
+          reason: 'adblock',
+          message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+        };
+      }
+    }
+
     const friendlyMsg =
-      !rawMsg || /adsgram|http|\/\/|moderation|unit/i.test(rawMsg)
-        ? 'No video available right now. Please try again shortly.'
+      !rawMsg || /adsgram|http|\/\/|moderation|unit|fill|not ready|no ad/i.test(rawMsg)
+        ? 'এই মুহূর্তে কোনো অ্যাড লোড হয়নি। কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
         : rawMsg;
     return {
       usedSdk: true,
-      done: Boolean(res?.done),
-      message: res?.done ? '' : friendlyMsg,
+      done: false,
+      message: friendlyMsg,
     };
   } catch (err) {
     const rawMsg =
       err && typeof err === 'object' && 'description' in err && typeof err.description === 'string'
         ? err.description
-        : '';
-    if (!rawMsg || /fetch|network|error|failed|load/i.test(rawMsg)) {
+        : err instanceof Error
+          ? err.message
+          : '';
+    if (!rawMsg || /fetch|network|error|failed|load|blocked/i.test(rawMsg)) {
       const dnsCheck = await checkAdGuardDnsBlock();
       if (dnsCheck.blocked) {
         return {
@@ -168,9 +205,9 @@ export async function tryShowAdsgramSdk(
       }
     }
     const friendlyMsg = /moderation/i.test(rawMsg)
-      ? 'Video ads are currently under review. Please try again soon.'
-      : !rawMsg || /adsgram|http|\/\/|unit/i.test(rawMsg)
-        ? 'No video available right now. Please try again shortly.'
+      ? 'অ্যাড ইউনিট রিভিউতে আছে, কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      : !rawMsg || /adsgram|http|\/\/|unit|blockid|fill|not ready|no ad/i.test(rawMsg)
+        ? 'এই মুহূর্তে কোনো অ্যাড লোড হয়নি। কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
         : rawMsg;
     return { usedSdk: true, done: false, message: friendlyMsg };
   }

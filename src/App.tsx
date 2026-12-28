@@ -25,6 +25,7 @@ import {
 import {
   getTelegramStartParam,
   initTelegramWebApp,
+  normalizeAdsgramVideoBlockId,
   openExternalLink,
   shareTelegramUrl,
   triggerHaptic,
@@ -194,11 +195,18 @@ export default function App() {
       triggerHaptic('light');
 
       if (task.category === 'adsgram') {
-        const blockId = task.adsgramBlockId || data?.adsgramBlockId || '';
+        const rawTaskBlock = (task.adsgramBlockId || '').trim().toLowerCase();
+        if (task.id === 'sponsored-task-1' || rawTaskBlock.startsWith('task-')) {
+          setActiveTab('tasks');
+          return;
+        }
+        const blockId =
+          normalizeAdsgramVideoBlockId(task.adsgramBlockId) ||
+          normalizeAdsgramVideoBlockId(data?.adsgramBlockId);
         setBusyTaskId(task.id);
         let sdkResult: Awaited<ReturnType<typeof tryShowAdsgramSdk>>;
         try {
-          sdkResult = await tryShowAdsgramSdk(blockId);
+          sdkResult = await tryShowAdsgramSdk(blockId, data?.adsgramBlockId);
         } finally {
           setBusyTaskId(null);
         }
@@ -209,9 +217,9 @@ export default function App() {
             setAdGuardModalOpen(true);
             showToast('error', 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে DNS বন্ধ করুন।');
           } else if (sdkResult.reason === 'unconfigured') {
-            showToast('error', 'Video ads are not configured yet. Please check back soon.');
+            showToast('error', 'ভিডিও অ্যাড এই মুহূর্তে সেটআপ করা হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
           } else {
-            showToast('error', 'Open this app inside Telegram to watch video ads and earn.');
+            showToast('error', 'ভিডিও অ্যাড দেখে আয় করতে Telegram এর ভেতরে অ্যাপ ওপেন করুন।');
           }
           return;
         }
@@ -219,7 +227,10 @@ export default function App() {
           await finishTaskCompletion(task, 'adsgram');
         } else {
           triggerHaptic('error');
-          showToast('error', sdkResult.message || 'Please finish watching the video to earn reward.');
+          showToast(
+            'error',
+            sdkResult.message || 'পুরো ভিডিও দেখার পর বোনাস যোগ হবে, অনুগ্রহ করে আবার চেষ্টা করুন।',
+          );
         }
         return;
       }

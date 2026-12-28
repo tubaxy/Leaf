@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
-import { checkAdGuardDnsBlock } from '../lib/adguard.ts';
+import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from '../lib/adguard.ts';
 
 interface SponsoredTaskCardProps {
   blockId: string;
@@ -36,8 +36,18 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   const [attempt, setAttempt] = useState(0);
 
   const cleanBlockId = blockId.trim();
-  const isValidBlock = cleanBlockId.startsWith('task-');
+  const isValidBlock = /^task-\d+$/i.test(cleanBlockId);
   const isTelegram = typeof window !== 'undefined' && Boolean(window.Telegram?.WebApp?.initData);
+
+  const handleRetryLoad = () => {
+    if (typeof customElements === 'undefined' || !customElements.get('adsgram-task')) {
+      void reloadAdsgramSdkScript().then(() => {
+        setAttempt((prev) => prev + 1);
+      });
+      return;
+    }
+    setAttempt((prev) => prev + 1);
+  };
 
   useEffect(() => {
     const el = ref.current;
@@ -203,7 +213,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => setAttempt((prev) => prev + 1)}
+                      onClick={handleRetryLoad}
                       className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-4 text-xs font-semibold text-[#0C2316]"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
@@ -220,7 +230,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                   <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setAttempt((prev) => prev + 1)}
+                      onClick={handleRetryLoad}
                       className="leaf-btn-primary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-semibold"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
