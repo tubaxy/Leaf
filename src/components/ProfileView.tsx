@@ -229,7 +229,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   সহজ রেফার — দুজনেই ৳{REFERRAL_BONUS_BDT} পান!
                 </h2>
                 <p className="mt-0.5 text-xs text-[#D1FAE5]">
-                  বট Start করে অ্যাপ ওপেন করলেই বোনাস যোগ হবে
+                  বট Start করে “ইনকাম করুন” এ ক্লিক করলেই বোনাস যোগ হবে
                 </p>
               </div>
             </div>
@@ -252,8 +252,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="mt-0.5 opacity-95">লিংক পাঠান</div>
             </div>
             <div className="border-x border-white/15 px-1">
-              <div className="font-extrabold text-[#A7F3D0]">২. ওপেন</div>
-              <div className="mt-0.5 opacity-95">বট Start ও অ্যাপ</div>
+              <div className="font-extrabold text-[#A7F3D0]">২. ক্লিক</div>
+              <div className="mt-0.5 opacity-95">Start ও “ইনকাম করুন”</div>
             </div>
             <div>
               <div className="font-extrabold text-[#A7F3D0]">৩. বোনাস</div>
@@ -262,7 +262,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <p className="relative z-10 text-[11px] leading-relaxed text-[#D1FAE5]">
-            📌 ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহারযোগ্য। বন্ধু বট স্টার্ট করে Mini App ওপেন করলেই রেফারেল সফল হবে।
+            📌 ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহারযোগ্য। বন্ধু বট স্টার্ট করে <b>“ইনকাম করুন”</b> এ ক্লিক করলেই রেফারেল সফল হবে।
           </p>
 
           <div className="relative z-10 rounded-xl border border-white/18 bg-black/18 p-3.5">
@@ -309,7 +309,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="relative z-10 py-10 text-center">
               <p className="text-sm font-semibold text-[#0C2316]">এখনো কোনো রেফার নেই</p>
               <p className="mt-1 text-xs text-[#506C5B]">
-                বন্ধুকে লিংক শেয়ার করুন — বট Start করে অ্যাপ ওপেন করলেই দুজনেই ৳{REFERRAL_BONUS_BDT} পাবেন।
+                বন্ধুকে লিংক শেয়ার করুন — বট Start করে “ইনকাম করুন” এ ক্লিক করলেই দুজনেই ৳{REFERRAL_BONUS_BDT} পাবেন।
               </p>
             </div>
           ) : (

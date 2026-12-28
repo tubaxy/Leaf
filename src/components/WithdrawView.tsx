@@ -280,7 +280,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
                     )}
                   </div>
                   <p className="text-[10.5px] leading-relaxed text-[#78350F]">
-                    📌 বন্ধু আপনার লিংক থেকে <b>বট Start করে অ্যাপ ওপেন</b> করলেই রেফার সফল হবে ও দুজনেই ৳১০ পাবেন।
+                    📌 বন্ধু আপনার লিংক থেকে <b>বট Start করে “ইনকাম করুন” এ ক্লিক</b> করলেই রেফার সফল হবে ও দুজনেই ৳১০ পাবেন।
                   </p>
                 </div>
               ) : (

@@ -253,7 +253,7 @@ async function handleUpdate(update: TelegramUpdate) {
         `👥 <b>রেফার করে আয় — প্রতি রেফারে ৳১০!</b>\n` +
         `──────────────\n` +
         `১️⃣ নিচের লিংক বন্ধুদের শেয়ার করুন\n` +
-        `২️⃣ বন্ধু লিংকে ক্লিক করে বট <b>Start</b> করে <b>Mini App ওপেন</b> করবে\n` +
+        `২️⃣ বন্ধু লিংকে ক্লিক করে বট <b>Start</b> করে <b>“ইনকাম করুন”</b> এ ক্লিক করবে\n` +
         `৩️⃣ সাথে সাথেই <b>আপনি ও বন্ধু দুজনেই পাবেন ৳১০ বোনাস!</b>\n\n` +
         `⚠️ <i>১টি ফোনে শুধু ১টি অ্যাকাউন্ট অনুমোদিত।</i>\n\n` +
         `🔗 <b>আপনার সহজ রেফারেল লিংক:</b>\n<code>${escapeHtml(link)}</code>\n` +
@@ -266,7 +266,7 @@ async function handleUpdate(update: TelegramUpdate) {
               url: `https://t.me/share/url?url=${encodeURIComponent(
                 link,
               )}&text=${encodeURIComponent(
-                '🍃 Leaf | তরু — বট স্টার্ট করে অ্যাপ ওপেন করলেই দুজনেই পাবো ৳১০ বোনাস!',
+                '🍃 Leaf | তরু — বট স্টার্ট করে “ইনকাম করুন” এ ক্লিক করলেই দুজনেই পাবো ৳১০ বোনাস!',
               )}`,
             },
           ],

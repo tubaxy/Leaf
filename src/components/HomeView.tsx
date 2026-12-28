@@ -307,8 +307,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="mt-0.5 opacity-95">লিংক পাঠান</div>
           </div>
           <div className="border-x border-white/15 px-1">
-            <div className="font-extrabold text-[#A7F3D0]">২. ওপেন</div>
-            <div className="mt-0.5 opacity-95">বট Start ও অ্যাপ</div>
+            <div className="font-extrabold text-[#A7F3D0]">২. ক্লিক</div>
+            <div className="mt-0.5 opacity-95">Start ও “ইনকাম করুন”</div>
           </div>
           <div>
             <div className="font-extrabold text-[#A7F3D0]">৩. বোনাস</div>
@@ -317,7 +317,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <p className="relative z-10 mt-2 text-[11px] text-[#D1FAE5]">
-          📌 ১টি ফোনে শুধু ১টি অ্যাকাউন্ট — বন্ধুকে বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে।
+          📌 ১টি ফোনে শুধু ১টি অ্যাকাউন্ট — বন্ধুকে বট স্টার্ট করে অবশ্যই <b>“ইনকাম করুন”</b> এ ক্লিক করতে বলুন।
         </p>
 
         <div className="relative z-10 mt-3.5 flex items-center gap-2 rounded-xl border border-white/18 bg-black/18 px-3.5 py-2.5">
