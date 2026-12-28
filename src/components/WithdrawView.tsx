@@ -263,20 +263,25 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({
                 />
               </div>
               {missingReferrals > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#92400E]">
-                  <span>
-                    উইথড্র আনলক করতে আরও <b>{missingReferrals}টি</b> সফল রেফারেল করুন।
-                  </span>
-                  {onShareReferral && (
-                    <button
-                      type="button"
-                      onClick={onShareReferral}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#D97706] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-[#B45309]"
-                    >
-                      <Share2 className="h-3 w-3" />
-                      এখনই রেফার করুন
-                    </button>
-                  )}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#92400E]">
+                    <span>
+                      উইথড্র আনলক করতে আরও <b>{missingReferrals}টি</b> সফল রেফারেল করুন।
+                    </span>
+                    {onShareReferral && (
+                      <button
+                        type="button"
+                        onClick={onShareReferral}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#D97706] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-[#B45309]"
+                      >
+                        <Share2 className="h-3 w-3" />
+                        এখনই রেফার করুন
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-[#78350F]">
+                    ⚠️ <b>শর্ত:</b> ১টি ফোনে শুধু ১টি অ্যাকাউন্ট থাকতে হবে এবং বন্ধুকে বট স্টার্ট করে অবশ্যই <b>অ্যাপ ওপেন</b> করতে হবে — নইলে রেফার কাউন্ট হবে না।
+                  </p>
                 </div>
               ) : (
                 <p className="text-[11px] font-bold text-[#15803D]">

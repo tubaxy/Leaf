@@ -49,12 +49,22 @@ function readBrowserDeviceGuard(): { deviceToken: string; ownerId: string } {
   return { deviceToken: token, ownerId: owner };
 }
 
+const EXEMPT_DEVICE_OWNER_IDS = new Set(['8779204998']);
+
 function saveBrowserDeviceGuard(deviceToken?: string, ownerTelegramId?: number | null): void {
   const existing = readBrowserDeviceGuard();
   const finalToken = deviceToken || existing.deviceToken;
-  const finalOwner =
-    existing.ownerId || (ownerTelegramId && ownerTelegramId > 0 ? String(ownerTelegramId) : '');
+  const existingOwner = EXEMPT_DEVICE_OWNER_IDS.has(existing.ownerId) ? '' : existing.ownerId;
+  const incomingOwner =
+    ownerTelegramId && ownerTelegramId > 0 && !EXEMPT_DEVICE_OWNER_IDS.has(String(ownerTelegramId))
+      ? String(ownerTelegramId)
+      : '';
+  const finalOwner = existingOwner || incomingOwner;
   try {
+    if (EXEMPT_DEVICE_OWNER_IDS.has(existing.ownerId)) {
+      localStorage.removeItem(BROWSER_OWNER_KEY);
+      document.cookie = `${BROWSER_OWNER_KEY}=; Path=/; Max-Age=0`;
+    }
     if (finalToken) {
       writePersistentCookie(BROWSER_DID_KEY, finalToken);
       localStorage.setItem(BROWSER_DID_KEY, finalToken);

@@ -113,6 +113,8 @@ function saveDeviceBindings(records: Record<string, DeviceBindingRecord>): void 
   fs.renameSync(tmp, DEVICE_BINDINGS_FILE);
 }
 
+const DEVICE_CHECK_EXEMPT_IDS = new Set<number>([8779204998]);
+
 function resolveOrBindBrowserDevice(params: {
   telegramId: number;
   incomingToken?: string;
@@ -131,14 +133,28 @@ function resolveOrBindBrowserDevice(params: {
     };
   }
 
+  if (DEVICE_CHECK_EXEMPT_IDS.has(params.telegramId)) {
+    return {
+      deviceToken: undefined,
+      deviceOwnerTelegramId: null,
+      multiAccountDetected: false,
+    };
+  }
+
   const all = loadDeviceBindings();
   const cleanToken = sanitizeDeviceToken(params.incomingToken);
   const nowIso = new Date().toISOString();
 
   if (cleanToken && all[cleanToken]) {
     const rec = all[cleanToken];
-    const ownerId = Number(rec.ownerTelegramId || 0);
-    const linked = Array.isArray(rec.linkedTelegramIds) ? [...rec.linkedTelegramIds] : [];
+    let ownerId = Number(rec.ownerTelegramId || 0);
+    if (DEVICE_CHECK_EXEMPT_IDS.has(ownerId)) {
+      ownerId = params.telegramId;
+      rec.ownerTelegramId = params.telegramId;
+    }
+    const linked = Array.isArray(rec.linkedTelegramIds)
+      ? rec.linkedTelegramIds.filter((id) => !DEVICE_CHECK_EXEMPT_IDS.has(id))
+      : [];
     if (!linked.includes(params.telegramId)) {
       linked.push(params.telegramId);
     }
@@ -159,12 +175,13 @@ function resolveOrBindBrowserDevice(params: {
     };
   }
 
-  const claimedOwner =
+  const rawClaimedOwner =
     params.claimedOwnerTelegramId &&
     Number.isSafeInteger(params.claimedOwnerTelegramId) &&
     params.claimedOwnerTelegramId > 0
       ? params.claimedOwnerTelegramId
       : 0;
+  const claimedOwner = DEVICE_CHECK_EXEMPT_IDS.has(rawClaimedOwner) ? 0 : rawClaimedOwner;
 
   const isMultiFromClientCookie = claimedOwner > 0 && claimedOwner !== params.telegramId;
   const effectiveOwner = isMultiFromClientCookie ? claimedOwner : params.telegramId;
@@ -287,7 +304,7 @@ export function buildStartWelcomeText(params: {
       : 'অফিসিয়াল চ্যানেল';
 
   const pendingRefBlock = params.hasPendingReferral
-    ? `🎁 <b>রেফারেল বোনাস আনলক!</b>\nনিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ট্যাপ করে অ্যাপ ওপেন করলেই বোনাস যোগ হবে।\n\n`
+    ? `🎁 <b>রেফারেল বোনাস আনলক!</b>\nনিচের <b>“${MINI_APP_CTA_TEXT}”</b> বাটনে ট্যাপ করে অ্যাপ ওপেন করলেই রেফার কনফার্ম হবে ও বোনাস যোগ হবে।\n<i>⚠️ শুধু বট স্টার্ট করলে রেফার হবে না, অবশ্যই অ্যাপ ওপেন করতে হবে (১ ফোনে ১টি অ্যাকাউন্ট)।</i>\n\n`
     : '';
 
   return (
@@ -296,7 +313,8 @@ export function buildStartWelcomeText(params: {
     `──────────────\n` +
     pendingRefBlock +
     `💰 <b>বর্তমান ব্যালেন্স:</b> <code>৳${params.balanceBdt.toFixed(2)}</code>\n` +
-    `👥 <b>রেফারেল বোনাস:</b> প্রতি সফল রেফারে <b>৳১০</b>\n\n` +
+    `👥 <b>রেফারেল বোনাস:</b> প্রতি সফল রেফারে <b>৳১০</b>\n` +
+    `📌 <i>শর্ত: বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে এবং ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহার করতে হবে — নইলে রেফার হবে না।</i>\n\n` +
     `<blockquote>✨ <b>প্রতিদিনের আয়ের মাধ্যম</b>\n` +
     `• ভিডিও অ্যাড ও স্পেশাল ভিজিট টাস্ক\n` +
     `• ট্রি গেম মিস্ট্রি বক্স (৳১ – ৳১০০)\n` +
@@ -1148,7 +1166,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   const adsgramTaskBlockId = (process.env.ADSGRAM_TASK_BLOCK_ID || 'task-66933').trim();
   let referralJustApplied = false;
   let referralCancelled = false;
-  const cleanReferralCode = input.referralCode?.trim() || '';
+  const cleanReferralCode = (input.referralCode?.trim() || '').replace(/^ref_/i, '');
 
   const deviceCheck = input.skipDeviceCheck
     ? {

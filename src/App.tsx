@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
   submitWithdrawal,
 } from './lib/api.ts';
 import {
+  getTelegramStartParam,
   initTelegramWebApp,
   openExternalLink,
   shareTelegramUrl,
@@ -58,6 +59,7 @@ export default function App() {
   const [adModalTask, setAdModalTask] = useState<TaskItem | null>(null);
   const [multiAccountDismissed, setMultiAccountDismissed] = useState(false);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const refreshingRef = useRef(false);
 
   const showToast = useCallback((kind: 'success' | 'error', text: string) => {
     setToast({ kind, text });
@@ -66,10 +68,37 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const refreshBootstrapSilently = useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    try {
+      const payload = await fetchBootstrap();
+      setData((prev) => {
+        if (prev && payload.user.referralCount > prev.user.referralCount) {
+          const added = payload.user.referralCount - prev.user.referralCount;
+          triggerHaptic('success');
+          showToast(
+            'success',
+            `🎉 ${added}টি নতুন রেফারেল যুক্ত হয়েছে! (+৳${(added * payload.referralBonusBdt).toFixed(2)})`,
+          );
+        }
+        return payload;
+      });
+    } catch {
+      // Ignore silent background sync errors
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [showToast]);
+
   useEffect(() => {
     initTelegramWebApp();
     const params = new URLSearchParams(window.location.search);
-    const refParam = params.get('ref') || undefined;
+    const refParam =
+      params.get('ref') ||
+      params.get('tgWebAppStartParam') ||
+      getTelegramStartParam() ||
+      undefined;
 
     fetchBootstrap(refParam)
       .then((payload) => {
@@ -77,6 +106,12 @@ export default function App() {
         setError(null);
         if (payload.multiAccountDetected) {
           triggerHaptic('error');
+        } else if (payload.referralJustApplied) {
+          triggerHaptic('success');
+          showToast(
+            'success',
+            `🎉 রেফারেল সফল! +৳${payload.referralBonusBdt.toFixed(2)} ওয়েলকাম বোনাস যোগ হয়েছে।`,
+          );
         }
       })
       .catch((err: unknown) => {
@@ -85,7 +120,28 @@ export default function App() {
       .finally(() => {
         setLoading(false);
       });
-  }, []);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!data) return;
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshBootstrapSilently();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshBootstrapSilently();
+      }
+    }, 10_000);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [Boolean(data), refreshBootstrapSilently]);
 
   const finishTaskCompletion = useCallback(
     async (task: TaskItem, source: 'miniapp' | 'adsgram') => {
@@ -207,13 +263,16 @@ export default function App() {
     if (!data) return;
     triggerHaptic('light');
     const url = buildReferralLink(data.botUsername, data.miniAppShortName, data.user.referralCode);
-    const text = `Join Leaf | তরু — Watch videos, complete easy tasks, and earn Taka daily!`;
+    const text = `🍃 Leaf | তরু — বট স্টার্ট করে অ্যাপ ওপেন করলেই ৳১০ বোনাস ও প্রতিদিন আয়! (১ ফোনে ১টি অ্যাকাউন্ট)`;
     shareTelegramUrl(url, text);
   }, [data]);
 
   const selectTab = (tab: TabKey) => {
     triggerHaptic('light');
     setActiveTab(tab);
+    if (tab === 'home' || tab === 'profile' || tab === 'withdraw') {
+      void refreshBootstrapSilently();
+    }
   };
 
   if (loading) {

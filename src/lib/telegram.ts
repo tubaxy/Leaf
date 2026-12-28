@@ -2,6 +2,9 @@ interface TelegramWebAppInstance {
   ready: () => void;
   expand: () => void;
   initData?: string;
+  initDataUnsafe?: {
+    start_param?: string;
+  };
   openTelegramLink?: (url: string) => void;
   openLink?: (url: string) => void;
   setHeaderColor?: (color: string) => void;
@@ -38,6 +41,10 @@ export function initTelegramWebApp() {
 
 export function getTelegramInitData(): string {
   return window.Telegram?.WebApp?.initData || '';
+}
+
+export function getTelegramStartParam(): string {
+  return window.Telegram?.WebApp?.initDataUnsafe?.start_param || '';
 }
 
 export function triggerHaptic(type: 'light' | 'success' | 'error' = 'light') {

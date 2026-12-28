@@ -290,7 +290,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Refer & Earn ৳{REFERRAL_BONUS_BDT}
               </h2>
               <p className="mt-0.5 text-xs text-[#D1FAE5]">
-                লিংক দিয়ে বট স্টার্ট করলেই প্রতি রেফারে ৳{REFERRAL_BONUS_BDT}
+                বট স্টার্ট করে অবশ্যই অ্যাপ ওপেন করতে হবে — নইলে রেফার হবে না
               </p>
             </div>
           </div>
@@ -299,6 +299,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="text-[10px] font-medium text-[#A7F3D0]">Invited</div>
             <div className="text-xl font-extrabold tabular-nums">{user.referralCount}</div>
           </div>
+        </div>
+
+        <div className="relative z-10 mt-3.5 rounded-xl border border-white/15 bg-black/15 px-3 py-2 text-[11px] leading-relaxed text-[#E2FCEB]">
+          ⚠️ <b>নিয়ম:</b> ১টি ফোনে শুধু ১টি অ্যাকাউন্ট ব্যবহার করা যাবে। বন্ধুকে বট স্টার্ট করার পর অবশ্যই <b>Mini App ওপেন</b> করতে হবে, নইলে রেফার কাউন্ট হবে না।
         </div>
 
         <div className="relative z-10 mt-5 flex items-center gap-2 rounded-xl border border-white/18 bg-black/18 px-3.5 py-2.5">

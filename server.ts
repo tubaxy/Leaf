@@ -244,9 +244,9 @@ function resolveRequestIdentity(req: Request) {
   const extracted = verifyAndExtractTelegramInitData(initData);
 
   if (extracted.user && extracted.verified) {
-    const refCode = extracted.startParam?.startsWith('ref_')
-      ? extracted.startParam.slice(4)
-      : extracted.startParam;
+    const queryRef = typeof req.query.ref === 'string' ? req.query.ref.trim() : undefined;
+    const rawRef = extracted.startParam || queryRef;
+    const refCode = rawRef?.startsWith('ref_') ? rawRef.slice(4) : rawRef;
     const safeAvatarUrl =
       typeof extracted.user.photo_url === 'string' && extracted.user.photo_url.startsWith('https://')
         ? extracted.user.photo_url.slice(0, 512)
