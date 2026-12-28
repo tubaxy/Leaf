@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileSearch,
   Gift,
   Headphones,
   Loader2,
@@ -23,6 +24,7 @@ import {
   Search,
   Send,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -36,6 +38,7 @@ import {
   WITHDRAW_METHODS,
   type AdminBroadcastJob,
   type AdminOverviewPayload,
+  type AdminUserAuditPayload,
   type AdminUserRow,
   type AppSettings,
   type GiftCodeItem,
@@ -46,7 +49,7 @@ import { LeafLogo } from './LeafLogo.tsx';
 import { AmbientLeafBackdrop } from './LeafCardEffects.tsx';
 import { PaymentMethodIcon } from './PaymentMethodIcon.tsx';
 
-type AdminTab = 'users' | 'withdrawals' | 'broadcast' | 'giftcodes' | 'settings';
+type AdminTab = 'users' | 'audit' | 'withdrawals' | 'broadcast' | 'giftcodes' | 'settings';
 
 const DEFAULT_SUPPORT_WELCOME_SMS = `আসসালামু আলাইকুম! 🍃
 Leaf | তরু অফিসিয়াল সাপোর্টে আপনাকে স্বাগতম।
@@ -146,6 +149,12 @@ export default function AdminPanel() {
 
   const [supportWelcomeSms, setSupportWelcomeSms] = useState(DEFAULT_SUPPORT_WELCOME_SMS);
   const [supportSmsCopied, setSupportSmsCopied] = useState(false);
+
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditData, setAuditData] = useState<AdminUserAuditPayload | null>(null);
+  const [auditMemberFilter, setAuditMemberFilter] = useState<'all' | 'active' | 'zero_ads'>('all');
 
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
@@ -751,6 +760,43 @@ export default function AdminPanel() {
     }
   };
 
+  const loadUserAudit = useCallback(
+    async (rawUid: string, switchToAuditTab = true) => {
+      const cleaned = rawUid.trim();
+      if (!cleaned) {
+        setAuditError('অনুগ্রহ করে ইউজারের Telegram UID লিখুন।');
+        return;
+      }
+      if (switchToAuditTab) setTab('audit');
+      setAuditQuery(cleaned);
+      setAuditLoading(true);
+      setAuditError(null);
+      try {
+        const res = await fetch(`/api/admin/user-audit?uid=${encodeURIComponent(cleaned)}`, {
+          credentials: 'include',
+          headers: buildHeaders(false),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          audit?: AdminUserAuditPayload;
+        };
+        if (!res.ok || !json.ok || !json.audit) {
+          setAuditData(null);
+          setAuditError(json.error || 'এই UID দিয়ে কোনো ইউজার পাওয়া যায়নি।');
+          return;
+        }
+        setAuditData(json.audit);
+        setAuditMemberFilter('all');
+      } catch {
+        setAuditError('নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করুন।');
+      } finally {
+        setAuditLoading(false);
+      }
+    },
+    [buildHeaders],
+  );
+
   const handleToggleGiftCode = async (item: GiftCodeItem) => {
     setBusyGiftCodeId(item.id);
     try {
@@ -1048,11 +1094,11 @@ export default function AdminPanel() {
         </section>
 
         {/* Tab Switcher */}
-        <section className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5 sm:grid-cols-5">
+        <section className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D2E8D6] bg-white/90 p-1.5 sm:grid-cols-6">
           <button
             type="button"
             onClick={() => setTab('users')}
-            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all sm:text-sm ${
               tab === 'users'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -1063,8 +1109,20 @@ export default function AdminPanel() {
           </button>
           <button
             type="button"
+            onClick={() => setTab('audit')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all sm:text-sm ${
+              tab === 'audit'
+                ? 'leaf-tint-emerald text-white'
+                : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
+            }`}
+          >
+            <FileSearch className="h-4 w-4" />
+            User Audit
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('withdrawals')}
-            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all sm:text-sm ${
               tab === 'withdrawals'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -1073,7 +1131,7 @@ export default function AdminPanel() {
             <Wallet className="h-4 w-4" />
             <span>Withdrawals</span>
             <span
-              className={`tabular-nums rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+              className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-extrabold ${
                 tab === 'withdrawals'
                   ? 'bg-white/20 text-white'
                   : stats.pendingWithdrawalsCount > 0
@@ -1087,7 +1145,7 @@ export default function AdminPanel() {
           <button
             type="button"
             onClick={() => setTab('broadcast')}
-            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all sm:text-sm ${
               tab === 'broadcast'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -1102,19 +1160,19 @@ export default function AdminPanel() {
           <button
             type="button"
             onClick={() => setTab('giftcodes')}
-            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all sm:text-sm ${
               tab === 'giftcodes'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
             }`}
           >
             <Gift className="h-4 w-4" />
-            <span>Gift Codes ({giftCodes.length})</span>
+            <span>Codes ({giftCodes.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('settings')}
-            className={`col-span-2 flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition-all sm:col-span-1 ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all sm:text-sm ${
               tab === 'settings'
                 ? 'leaf-tint-emerald text-white'
                 : 'text-[#506C5B] hover:bg-[#EFF7F1] hover:text-[#0C2316]'
@@ -1258,7 +1316,16 @@ export default function AdminPanel() {
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void loadUserAudit(String(user.telegramId), true)}
+                            className="flex h-9 items-center gap-1.5 rounded-xl border border-[#C7DCEB] bg-[#EFF7FD] px-3 text-xs font-bold text-[#0369A1] transition-colors hover:bg-[#E0F0FA]"
+                          >
+                            <FileSearch className="h-3.5 w-3.5" />
+                            Audit
+                          </button>
+
                           <button
                             type="button"
                             disabled={isBusy}
@@ -1333,6 +1400,501 @@ export default function AdminPanel() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* User Audit Tab */}
+        {tab === 'audit' && (
+          <section className="space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void loadUserAudit(auditQuery, false);
+              }}
+              className="leaf-card-soft flex items-center gap-2 p-3"
+            >
+              <div className="relative flex-1">
+                <FileSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#506C5B]" />
+                <input
+                  type="text"
+                  value={auditQuery}
+                  onChange={(e) => setAuditQuery(e.target.value)}
+                  placeholder="User UID লিখুন (যেমন: 7760352532) অথবা @username"
+                  className="h-10 w-full rounded-xl border border-[#D2E8D6] bg-white pl-9 pr-8 text-sm text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                />
+                {auditQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditQuery('');
+                      setAuditData(null);
+                      setAuditError(null);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#506C5B] hover:text-[#0C2316]"
+                    aria-label="Clear UID"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={auditLoading}
+                className="leaf-btn-primary flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
+              >
+                {auditLoading ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    খোঁজা হচ্ছে...
+                  </>
+                ) : (
+                  <>
+                    <Search className="h-3.5 w-3.5" />
+                    Audit User
+                  </>
+                )}
+              </button>
+            </form>
+
+            {auditError && (
+              <div className="flex items-start gap-2 rounded-2xl border border-[#F3CCCC] bg-[#FFF5F5] p-3.5 text-xs font-semibold text-[#B91C1C]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{auditError}</span>
+              </div>
+            )}
+
+            {!auditData && !auditLoading && !auditError && (
+              <div className="leaf-card-soft p-10 text-center">
+                <FileSearch className="mx-auto h-9 w-9 text-[#96B8A0]" />
+                <p className="mt-2.5 text-sm font-extrabold text-[#0C2316]">
+                  ইউজার অডিট (UID Search)
+                </p>
+                <p className="mt-1 text-xs text-[#506C5B]">
+                  যেকোনো ইউজারের Telegram UID লিখে সার্চ করলে তার সব তথ্য, কাদের রেফার করেছে এবং কোন মেম্বার কতগুলো অ্যাড দেখেছে সব একসাথে দেখা যাবে।
+                </p>
+              </div>
+            )}
+
+            {auditData && (
+              <div className="space-y-4">
+                {/* 1. User Identity & Core Profile */}
+                <div className="leaf-card p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-extrabold text-[#0C2316]">
+                          {`${auditData.user.firstName} ${auditData.user.lastName}`.trim() || 'Member'}
+                        </h3>
+                        {auditData.user.username && (
+                          <span className="text-xs font-semibold text-[#506C5B]">
+                            @{auditData.user.username}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                            auditData.user.isBanned
+                              ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                              : 'bg-[#E6F6EA] text-[#15803D]'
+                          }`}
+                        >
+                          {auditData.user.isBanned ? 'Banned' : 'Active'}
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#506C5B]">
+                        <span>
+                          TG UID:{' '}
+                          <strong className="font-mono text-[#0C2316]">
+                            {auditData.user.telegramId}
+                          </strong>
+                        </span>
+                        <span>
+                          Ref Code:{' '}
+                          <strong className="font-mono text-[#0C2316]">
+                            {auditData.user.referralCode}
+                          </strong>
+                        </span>
+                        <span>Joined: {formatDateTime(auditData.user.createdAt)}</span>
+                      </div>
+
+                      {auditData.referredByUser && (
+                        <div className="mt-2.5 inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-3 py-1.5 text-xs">
+                          <span className="text-[#506C5B]">রেফার করেছে:</span>
+                          <span className="font-bold text-[#0C2316]">
+                            {`${auditData.referredByUser.firstName} ${auditData.referredByUser.lastName}`.trim()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void loadUserAudit(String(auditData.referredByUser!.telegramId), false)
+                            }
+                            className="font-mono font-bold text-[#0369A1] hover:underline"
+                          >
+                            (UID: {auditData.referredByUser.telegramId})
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void loadUserAudit(String(auditData.user.telegramId), false)}
+                        className="flex h-9 items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-3 text-xs font-bold text-[#15803D] hover:bg-[#ECF8EE]"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
+                        Refresh
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyUserId === auditData.user.id}
+                        onClick={async () => {
+                          await handleToggleBan({
+                            id: auditData.user.id,
+                            telegramId: auditData.user.telegramId,
+                            username: auditData.user.username,
+                            firstName: auditData.user.firstName,
+                            lastName: auditData.user.lastName,
+                            balanceBdt: auditData.user.balanceBdt,
+                            totalEarnedBdt: auditData.user.totalEarnedBdt,
+                            totalWithdrawnBdt: auditData.user.totalWithdrawnBdt,
+                            adsWatched: auditData.user.adsWatched,
+                            referralCount: auditData.user.referralCount,
+                            isBanned: Boolean(auditData.user.isBanned),
+                            createdAt: auditData.user.createdAt,
+                          });
+                          void loadUserAudit(String(auditData.user.telegramId), false);
+                        }}
+                        className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors disabled:opacity-60 ${
+                          auditData.user.isBanned
+                            ? 'border-[#BFE3C6] bg-white text-[#15803D] hover:bg-[#ECF8EE]'
+                            : 'border-[#F3CCCC] bg-[#FFF5F5] text-[#B91C1C] hover:bg-[#FEE8E8]'
+                        }`}
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        {auditData.user.isBanned ? 'Unban' : 'Ban User'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* All User Financial & Activity Stats */}
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Current Balance
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#15803D] tabular-nums">
+                        ৳{auditData.user.balanceBdt.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Total Earned
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#0C2316] tabular-nums">
+                        ৳{auditData.user.totalEarnedBdt.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Total Withdrawn
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#0C2316] tabular-nums">
+                        ৳{auditData.user.totalWithdrawnBdt.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Ref Earnings
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#0F766E] tabular-nums">
+                        ৳{auditData.user.referralEarningsBdt.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#C7DCEB] bg-[#F2F9FD] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#0369A1]">
+                        Ads Watched (নিজে)
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#0369A1] tabular-nums">
+                        {auditData.user.adsWatched}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Tasks Completed
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#0C2316] tabular-nums">
+                        {auditData.user.tasksCompleted}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Total Referrals
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#15803D] tabular-nums">
+                        {auditData.referredMembersSummary.totalMembers}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] p-3">
+                      <span className="block text-[10px] font-semibold uppercase text-[#506C5B]">
+                        Streak / Tree Stage
+                      </span>
+                      <span className="mt-0.5 block text-base font-extrabold text-[#0C2316] tabular-nums">
+                        {auditData.user.leafStreak}d · Lv.{auditData.user.treeStage}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Device / Multi-Account Check Info */}
+                  {auditData.deviceInfo.deviceCount > 0 && (
+                    <div
+                      className={`mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                        auditData.deviceInfo.linkedTelegramIds.length > 1 ||
+                        auditData.deviceInfo.blockedReferralAttempts > 0
+                          ? 'border-[#F5D799] bg-[#FFFBEB] text-[#92400E]'
+                          : 'border-[#DCEEE0] bg-[#F8FCF9] text-[#506C5B]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <ShieldAlert className="h-4 w-4 shrink-0" />
+                        <span>
+                          <b>Device Bindings:</b> {auditData.deviceInfo.deviceCount} ·{' '}
+                          <b>Linked UIDs:</b>{' '}
+                          <span className="font-mono">
+                            {auditData.deviceInfo.linkedTelegramIds.join(', ')}
+                          </span>
+                        </span>
+                      </div>
+                      {auditData.deviceInfo.blockedReferralAttempts > 0 && (
+                        <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[10px] font-extrabold text-[#B91C1C]">
+                          Blocked Ref Attempts: {auditData.deviceInfo.blockedReferralAttempts}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Referred Members & Ad-Watch Audit */}
+                <div className="leaf-card p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCECE0] pb-3.5">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-[#0C2316]">
+                        কাদের রেফার করেছে ও কে কতগুলো অ্যাড দেখেছে ({auditData.referredMembersSummary.totalMembers})
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[#506C5B]">
+                        প্রতিটি রেফার্ড মেম্বারের মোট অ্যাড দেখা, টাস্ক, ব্যালেন্স ও এক-ক্লিক অডিট
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                      <span className="rounded-full bg-[#E6F6EA] px-2.5 py-1 text-[#15803D] tabular-nums">
+                        মেম্বারদের মোট অ্যাড: {auditData.referredMembersSummary.totalAdsWatchedByMembers}টি
+                      </span>
+                      <span className="rounded-full bg-[#EFF7FD] px-2.5 py-1 text-[#0369A1] tabular-nums">
+                        অ্যাক্টিভ: {auditData.referredMembersSummary.activeMembersCount} জন
+                      </span>
+                      <span className="rounded-full bg-[#FEF3C7] px-2.5 py-1 text-[#B45309] tabular-nums">
+                        ০ অ্যাড: {auditData.referredMembersSummary.zeroAdMembersCount} জন
+                      </span>
+                    </div>
+                  </div>
+
+                  {auditData.referredMembers.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-[#506C5B]">
+                      এই ইউজার এখনো কাউকে রেফার করেনি।
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {[
+                          {
+                            id: 'all' as const,
+                            label: `সবাই (${auditData.referredMembers.length})`,
+                          },
+                          {
+                            id: 'active' as const,
+                            label: `অ্যাড দেখেছে (${
+                              auditData.referredMembers.filter((m) => m.adsWatched > 0).length
+                            })`,
+                          },
+                          {
+                            id: 'zero_ads' as const,
+                            label: `০ অ্যাড (${auditData.referredMembersSummary.zeroAdMembersCount})`,
+                          },
+                        ].map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setAuditMemberFilter(f.id)}
+                            className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                              auditMemberFilter === f.id
+                                ? 'border-[#15803D] bg-[#E6F6EA] text-[#15803D]'
+                                : 'border-[#DCEEE0] bg-white text-[#506C5B] hover:text-[#0C2316]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="mt-3 space-y-2.5">
+                        {auditData.referredMembers
+                          .filter((m) => {
+                            if (auditMemberFilter === 'active') return m.adsWatched > 0;
+                            if (auditMemberFilter === 'zero_ads') return m.adsWatched === 0;
+                            return true;
+                          })
+                          .map((member) => (
+                            <div
+                              key={member.id}
+                              className="flex flex-col gap-2.5 rounded-2xl border border-[#DCEEE0] bg-[#F9FDFA] p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-extrabold text-[#0C2316]">
+                                    {`${member.firstName} ${member.lastName}`.trim() || 'Member'}
+                                  </span>
+                                  {member.username && (
+                                    <span className="text-xs font-medium text-[#506C5B]">
+                                      @{member.username}
+                                    </span>
+                                  )}
+                                  <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#0C2316] ring-1 ring-[#DCEEE0]">
+                                    UID: {member.telegramId}
+                                  </span>
+                                  {member.isBanned && (
+                                    <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[10px] font-bold text-[#B91C1C]">
+                                      Banned
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-extrabold tabular-nums ${
+                                      member.adsWatched > 0
+                                        ? 'bg-[#DCFCE7] text-[#15803D]'
+                                        : 'bg-[#FEF3C7] text-[#B45309]'
+                                    }`}
+                                  >
+                                    <Tv className="h-3.5 w-3.5" />
+                                    অ্যাড দেখেছে: {member.adsWatched}টি
+                                  </span>
+                                  <span className="rounded-lg border border-[#DCEEE0] bg-white px-2 py-1 font-semibold text-[#0C2316] tabular-nums">
+                                    টাস্ক: {member.tasksCompleted}
+                                  </span>
+                                  <span className="rounded-lg border border-[#DCEEE0] bg-white px-2 py-1 font-semibold text-[#0C2316] tabular-nums">
+                                    ব্যালেন্স: ৳{member.balanceBdt.toFixed(2)}
+                                  </span>
+                                  <span className="rounded-lg border border-[#DCEEE0] bg-white px-2 py-1 font-semibold text-[#15803D] tabular-nums">
+                                    আয়: ৳{member.totalEarnedBdt.toFixed(2)}
+                                  </span>
+                                  <span className="rounded-lg border border-[#DCEEE0] bg-white px-2 py-1 font-semibold text-[#506C5B] tabular-nums">
+                                    রেফার: {member.referralCount}
+                                  </span>
+                                  <span className="text-[#506C5B]">
+                                    {formatDateTime(member.referredAt)}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => void loadUserAudit(String(member.telegramId), false)}
+                                className="flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-[#C7DCEB] bg-white px-3 text-xs font-bold text-[#0369A1] hover:bg-[#EFF7FD]"
+                              >
+                                <FileSearch className="h-3.5 w-3.5" />
+                                Audit →
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* 3. User Withdrawals & Recent Task/Ad Completions */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* Withdrawals History */}
+                  <div className="leaf-card p-5">
+                    <div className="flex items-center justify-between border-b border-[#DCECE0] pb-3">
+                      <h3 className="text-sm font-extrabold text-[#0C2316]">
+                        উইথড্র ইতিহাস ({auditData.withdrawals.length})
+                      </h3>
+                      <Wallet className="h-4 w-4 text-[#15803D]" />
+                    </div>
+                    {auditData.withdrawals.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[#506C5B]">
+                        কোনো উইথড্র রিকোয়েস্ট নেই।
+                      </p>
+                    ) : (
+                      <div className="mt-2 divide-y divide-[#E4F1E7] max-h-80 overflow-y-auto pr-1">
+                        {auditData.withdrawals.map((w) => (
+                          <div key={w.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#0C2316]">
+                                {getMethodConfig(w.method)?.name || w.method} ·{' '}
+                                <span className="font-mono text-[#506C5B]">{w.accountNumber}</span>
+                              </div>
+                              <div className="text-[11px] text-[#506C5B]">
+                                {formatDateTime(w.createdAt)} · {w.receiveLabel}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="font-extrabold text-[#0C2316] tabular-nums">
+                                ৳{w.amountBdt.toFixed(2)}
+                              </div>
+                              <span
+                                className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  w.status === 'paid'
+                                    ? 'bg-[#DCFCE7] text-[#15803D]'
+                                    : w.status === 'rejected'
+                                      ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                      : 'bg-[#FEF3C7] text-[#B45309]'
+                                }`}
+                              >
+                                {w.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Recent Task & Ad Completions */}
+                  <div className="leaf-card p-5">
+                    <div className="flex items-center justify-between border-b border-[#DCECE0] pb-3">
+                      <h3 className="text-sm font-extrabold text-[#0C2316]">
+                        সাম্প্রতিক অ্যাড ও টাস্ক ({auditData.recentCompletions.length})
+                      </h3>
+                      <Tv className="h-4 w-4 text-[#0369A1]" />
+                    </div>
+                    {auditData.recentCompletions.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[#506C5B]">
+                        এখনো কোনো অ্যাড বা টাস্ক সম্পন্ন করেনি।
+                      </p>
+                    ) : (
+                      <div className="mt-2 divide-y divide-[#E4F1E7] max-h-80 overflow-y-auto pr-1">
+                        {auditData.recentCompletions.map((c) => (
+                          <div key={c.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-[#0C2316]">{c.title}</div>
+                              <div className="text-[11px] text-[#506C5B]">
+                                {formatDateTime(c.createdAt)} · {c.source}
+                              </div>
+                            </div>
+                            <div className="shrink-0 font-extrabold text-[#15803D] tabular-nums">
+                              +৳{c.rewardBdt.toFixed(2)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </section>

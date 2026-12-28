@@ -8,10 +8,16 @@ import {
   WITHDRAW_METHODS,
   formatReceiveLabel,
   maskAccountNumber,
+  type AdminAuditDeviceInfo,
+  type AdminAuditReferredMember,
+  type AdminAuditReferrer,
+  type AdminAuditTaskCompletion,
+  type AdminAuditWithdrawal,
   type AdminBroadcastJob,
   type AdminOverviewPayload,
   type AdminPendingWithdrawal,
   type AdminStats,
+  type AdminUserAuditPayload,
   type AdminUserRow,
   type AppBootstrapPayload,
   type AppSettings,
@@ -2578,6 +2584,380 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
     pendingWithdrawals,
     settings,
     giftCodes: await listAdminGiftCodes(),
+  };
+}
+
+function getDeviceInfoForTelegramId(telegramId: number): AdminAuditDeviceInfo {
+  const bindings = loadDeviceBindings();
+  const linkedSet = new Set<number>();
+  let deviceCount = 0;
+  let blockedReferralAttempts = 0;
+
+  for (const rec of Object.values(bindings)) {
+    const owner = Number(rec.ownerTelegramId || 0);
+    const linked = Array.isArray(rec.linkedTelegramIds) ? rec.linkedTelegramIds : [];
+    if (owner === telegramId || linked.includes(telegramId)) {
+      deviceCount += 1;
+      blockedReferralAttempts += Number(rec.blockedReferralAttempts || 0);
+      if (owner > 0) linkedSet.add(owner);
+      for (const id of linked) {
+        if (Number.isSafeInteger(id) && id > 0) linkedSet.add(id);
+      }
+    }
+  }
+
+  return {
+    deviceCount,
+    linkedTelegramIds: Array.from(linkedSet),
+    blockedReferralAttempts,
+  };
+}
+
+export async function getAdminUserAudit(rawQuery: string): Promise<{
+  ok: boolean;
+  error?: string;
+  audit?: AdminUserAuditPayload;
+}> {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'অনুগ্রহ করে ইউজারের Telegram UID লিখুন।' };
+  }
+
+  const digitsOnly = trimmed.replace(/\D+/g, '');
+  const numericUid = digitsOnly ? Number(digitsOnly) : 0;
+  const cleanUsername = trimmed.replace(/^@/, '').toLowerCase();
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    let userRow: Record<string, unknown> | null = null;
+
+    if (Number.isSafeInteger(numericUid) && numericUid > 0 && /^\d+$/.test(trimmed)) {
+      const { data } = await supabase
+        .from('users')
+        .select('*')
+        .eq('telegram_id', numericUid)
+        .maybeSingle();
+      if (data) userRow = data as Record<string, unknown>;
+    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+      const { data } = await supabase.from('users').select('*').eq('id', trimmed).maybeSingle();
+      if (data) userRow = data as Record<string, unknown>;
+    } else {
+      if (Number.isSafeInteger(numericUid) && numericUid > 0) {
+        const { data } = await supabase
+          .from('users')
+          .select('*')
+          .eq('telegram_id', numericUid)
+          .maybeSingle();
+        if (data) userRow = data as Record<string, unknown>;
+      }
+      if (!userRow && cleanUsername) {
+        const { data } = await supabase
+          .from('users')
+          .select('*')
+          .ilike('username', cleanUsername)
+          .limit(1)
+          .maybeSingle();
+        if (data) userRow = data as Record<string, unknown>;
+      }
+    }
+
+    if (!userRow) {
+      return { ok: false, error: 'এই UID দিয়ে কোনো ইউজার পাওয়া যায়নি।' };
+    }
+
+    const user = mapSupabaseUser(userRow);
+
+    const [
+      { data: referrerRow },
+      { data: referralRows },
+      { data: directReferredUserRows },
+      { data: withdrawalRows },
+      { data: completionRows },
+      { data: taskRows },
+    ] = await Promise.all([
+      user.referredBy
+        ? supabase
+            .from('users')
+            .select('id, telegram_id, username, first_name, last_name')
+            .eq('id', user.referredBy)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      supabase
+        .from('referrals')
+        .select(
+          'id, referred_user_id, bonus_bdt, status, created_at, referred:referred_user_id(id, telegram_id, username, first_name, last_name, ads_watched, tasks_completed, balance_bdt, total_earned_bdt, referral_count, is_banned, created_at)',
+        )
+        .eq('referrer_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(300),
+      supabase
+        .from('users')
+        .select(
+          'id, telegram_id, username, first_name, last_name, ads_watched, tasks_completed, balance_bdt, total_earned_bdt, referral_count, is_banned, created_at',
+        )
+        .eq('referred_by', user.id)
+        .order('created_at', { ascending: false })
+        .limit(300),
+      supabase
+        .from('withdrawals')
+        .select('id, method, amount_bdt, receive_label, account_number, status, created_at')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      supabase
+        .from('task_completions')
+        .select('id, task_id, reward_bdt, completed_date, source, created_at')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      supabase.from('tasks').select('id, title, title_bn'),
+    ]);
+
+    const referredByUser: AdminAuditReferrer | null = referrerRow
+      ? {
+          id: String(referrerRow.id),
+          telegramId: Number(referrerRow.telegram_id || 0),
+          username: String(referrerRow.username || ''),
+          firstName: String(referrerRow.first_name || 'Member'),
+          lastName: String(referrerRow.last_name || ''),
+        }
+      : null;
+
+    const memberByUserId = new Map<string, AdminAuditReferredMember>();
+
+    for (const row of referralRows || []) {
+      const rawReferred = Array.isArray(row.referred) ? row.referred[0] : row.referred;
+      const refUser = (rawReferred && typeof rawReferred === 'object' ? rawReferred : {}) as Record<string, unknown>;
+      const refUserId = String(row.referred_user_id || refUser.id || '');
+      if (!refUserId) continue;
+      memberByUserId.set(refUserId, {
+        id: String(row.id),
+        referredUserId: refUserId,
+        telegramId: Number(refUser.telegram_id || 0),
+        username: String(refUser.username || ''),
+        firstName: String(refUser.first_name || 'Member'),
+        lastName: String(refUser.last_name || ''),
+        adsWatched: Number(refUser.ads_watched ?? 0),
+        tasksCompleted: Number(refUser.tasks_completed ?? 0),
+        balanceBdt: Number(refUser.balance_bdt ?? 0),
+        totalEarnedBdt: Number(refUser.total_earned_bdt ?? 0),
+        referralCount: Number(refUser.referral_count ?? 0),
+        isBanned: Boolean(refUser.is_banned),
+        bonusBdt: Number(row.bonus_bdt ?? REFERRAL_BONUS_BDT),
+        status: (row.status as 'pending' | 'credited' | 'rejected') || 'credited',
+        joinedAt: String(refUser.created_at || row.created_at || ''),
+        referredAt: String(row.created_at || refUser.created_at || ''),
+      });
+    }
+
+    for (const u of directReferredUserRows || []) {
+      const refUserId = String(u.id || '');
+      if (!refUserId || memberByUserId.has(refUserId)) continue;
+      memberByUserId.set(refUserId, {
+        id: `direct-${refUserId}`,
+        referredUserId: refUserId,
+        telegramId: Number(u.telegram_id || 0),
+        username: String(u.username || ''),
+        firstName: String(u.first_name || 'Member'),
+        lastName: String(u.last_name || ''),
+        adsWatched: Number(u.ads_watched ?? 0),
+        tasksCompleted: Number(u.tasks_completed ?? 0),
+        balanceBdt: Number(u.balance_bdt ?? 0),
+        totalEarnedBdt: Number(u.total_earned_bdt ?? 0),
+        referralCount: Number(u.referral_count ?? 0),
+        isBanned: Boolean(u.is_banned),
+        bonusBdt: REFERRAL_BONUS_BDT,
+        status: 'credited',
+        joinedAt: String(u.created_at || ''),
+        referredAt: String(u.created_at || ''),
+      });
+    }
+
+    const referredMembers = Array.from(memberByUserId.values()).sort((a, b) =>
+      b.referredAt.localeCompare(a.referredAt),
+    );
+
+    const taskTitleById = new Map<string, string>();
+    for (const t of taskRows || []) {
+      taskTitleById.set(String(t.id), String(t.title_bn || t.title || t.id));
+    }
+
+    const withdrawals: AdminAuditWithdrawal[] = (withdrawalRows || []).map((w) => ({
+      id: String(w.id),
+      method: w.method as WithdrawMethodId,
+      amountBdt: Number(w.amount_bdt ?? 0),
+      receiveLabel: String(w.receive_label || ''),
+      accountNumber: String(w.account_number || ''),
+      status: (w.status as 'pending' | 'approved' | 'paid' | 'rejected') || 'pending',
+      createdAt: String(w.created_at || ''),
+    }));
+
+    const recentCompletions: AdminAuditTaskCompletion[] = (completionRows || []).map((c) => ({
+      id: String(c.id),
+      taskId: String(c.task_id),
+      title: taskTitleById.get(String(c.task_id)) || String(c.task_id),
+      rewardBdt: Number(c.reward_bdt ?? 0),
+      completedDate: String(c.completed_date || ''),
+      source: String(c.source || 'miniapp'),
+      createdAt: String(c.created_at || ''),
+    }));
+
+    const totalAdsWatchedByMembers = referredMembers.reduce((sum, m) => sum + m.adsWatched, 0);
+    const totalTasksByMembers = referredMembers.reduce((sum, m) => sum + m.tasksCompleted, 0);
+    const activeMembersCount = referredMembers.filter(
+      (m) => m.adsWatched > 0 || m.tasksCompleted > 0,
+    ).length;
+
+    return {
+      ok: true,
+      audit: {
+        user,
+        referredByUser,
+        referredMembers,
+        referredMembersSummary: {
+          totalMembers: referredMembers.length,
+          totalAdsWatchedByMembers,
+          totalTasksByMembers,
+          activeMembersCount,
+          zeroAdMembersCount: referredMembers.filter((m) => m.adsWatched === 0).length,
+        },
+        withdrawals,
+        recentCompletions,
+        deviceInfo: getDeviceInfoForTelegramId(user.telegramId),
+      },
+    };
+  }
+
+  // Local fallback store
+  const db = loadLocalDb();
+  const user =
+    (Number.isSafeInteger(numericUid) && numericUid > 0
+      ? db.users.find((u) => u.telegramId === numericUid)
+      : undefined) ||
+    db.users.find((u) => u.id === trimmed) ||
+    (cleanUsername
+      ? db.users.find((u) => u.username.toLowerCase() === cleanUsername)
+      : undefined);
+
+  if (!user) {
+    return { ok: false, error: 'এই UID দিয়ে কোনো ইউজার পাওয়া যায়নি।' };
+  }
+
+  const referrer = user.referredBy ? db.users.find((u) => u.id === user.referredBy) : undefined;
+  const referredByUser: AdminAuditReferrer | null = referrer
+    ? {
+        id: referrer.id,
+        telegramId: referrer.telegramId,
+        username: referrer.username,
+        firstName: referrer.firstName,
+        lastName: referrer.lastName,
+      }
+    : null;
+
+  const userById = new Map(db.users.map((u) => [u.id, u]));
+  const memberMap = new Map<string, AdminAuditReferredMember>();
+
+  for (const r of db.referrals.filter((ref) => ref.referrerId === user.id)) {
+    const u = userById.get(r.referredUserId);
+    memberMap.set(r.referredUserId, {
+      id: r.id,
+      referredUserId: r.referredUserId,
+      telegramId: u?.telegramId ?? r.referredTelegramId ?? 0,
+      username: u?.username ?? r.referredUsername ?? '',
+      firstName: u?.firstName ?? r.referredName ?? 'Member',
+      lastName: u?.lastName ?? '',
+      adsWatched: u?.adsWatched ?? 0,
+      tasksCompleted: u?.tasksCompleted ?? 0,
+      balanceBdt: u?.balanceBdt ?? 0,
+      totalEarnedBdt: u?.totalEarnedBdt ?? 0,
+      referralCount: u?.referralCount ?? 0,
+      isBanned: Boolean(u?.isBanned),
+      bonusBdt: r.bonusBdt,
+      status: r.status,
+      joinedAt: u?.createdAt ?? r.createdAt,
+      referredAt: r.createdAt,
+    });
+  }
+
+  for (const u of db.users.filter((candidate) => candidate.referredBy === user.id)) {
+    if (memberMap.has(u.id)) continue;
+    memberMap.set(u.id, {
+      id: `direct-${u.id}`,
+      referredUserId: u.id,
+      telegramId: u.telegramId,
+      username: u.username,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      adsWatched: u.adsWatched,
+      tasksCompleted: u.tasksCompleted,
+      balanceBdt: u.balanceBdt,
+      totalEarnedBdt: u.totalEarnedBdt,
+      referralCount: u.referralCount,
+      isBanned: Boolean(u.isBanned),
+      bonusBdt: REFERRAL_BONUS_BDT,
+      status: 'credited',
+      joinedAt: u.createdAt,
+      referredAt: u.createdAt,
+    });
+  }
+
+  const referredMembers = Array.from(memberMap.values()).sort((a, b) =>
+    b.referredAt.localeCompare(a.referredAt),
+  );
+
+  const taskTitleById = new Map(db.tasks.map((t) => [t.id, t.titleBn || t.title]));
+
+  const withdrawals: AdminAuditWithdrawal[] = db.withdrawals
+    .filter((w) => w.userId === user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100)
+    .map((w) => ({
+      id: w.id,
+      method: w.method,
+      amountBdt: w.amountBdt,
+      receiveLabel: w.receiveLabel,
+      accountNumber: w.accountNumber,
+      status: w.status,
+      createdAt: w.createdAt,
+    }));
+
+  const recentCompletions: AdminAuditTaskCompletion[] = db.completions
+    .filter((c) => c.userId === user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100)
+    .map((c) => ({
+      id: c.id,
+      taskId: c.taskId,
+      title: taskTitleById.get(c.taskId) || c.taskId,
+      rewardBdt: c.rewardBdt,
+      completedDate: c.completedDate,
+      source: c.source,
+      createdAt: c.createdAt,
+    }));
+
+  const totalAdsWatchedByMembers = referredMembers.reduce((sum, m) => sum + m.adsWatched, 0);
+  const totalTasksByMembers = referredMembers.reduce((sum, m) => sum + m.tasksCompleted, 0);
+  const activeMembersCount = referredMembers.filter(
+    (m) => m.adsWatched > 0 || m.tasksCompleted > 0,
+  ).length;
+
+  return {
+    ok: true,
+    audit: {
+      user,
+      referredByUser,
+      referredMembers,
+      referredMembersSummary: {
+        totalMembers: referredMembers.length,
+        totalAdsWatchedByMembers,
+        totalTasksByMembers,
+        activeMembersCount,
+        zeroAdMembersCount: referredMembers.filter((m) => m.adsWatched === 0).length,
+      },
+      withdrawals,
+      recentCompletions,
+      deviceInfo: getDeviceInfoForTelegramId(user.telegramId),
+    },
   };
 }
 

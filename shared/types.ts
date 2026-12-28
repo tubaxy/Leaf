@@ -196,6 +196,75 @@ export interface AdminBroadcastJob {
   messagePreview: string;
 }
 
+export interface AdminAuditReferrer {
+  id: string;
+  telegramId: number;
+  username: string;
+  firstName: string;
+  lastName: string;
+}
+
+export interface AdminAuditReferredMember {
+  id: string;
+  referredUserId: string;
+  telegramId: number;
+  username: string;
+  firstName: string;
+  lastName: string;
+  adsWatched: number;
+  tasksCompleted: number;
+  balanceBdt: number;
+  totalEarnedBdt: number;
+  referralCount: number;
+  isBanned: boolean;
+  bonusBdt: number;
+  status: 'pending' | 'credited' | 'rejected';
+  joinedAt: string;
+  referredAt: string;
+}
+
+export interface AdminAuditWithdrawal {
+  id: string;
+  method: WithdrawMethodId;
+  amountBdt: number;
+  receiveLabel: string;
+  accountNumber: string;
+  status: 'pending' | 'approved' | 'paid' | 'rejected';
+  createdAt: string;
+}
+
+export interface AdminAuditTaskCompletion {
+  id: string;
+  taskId: string;
+  title: string;
+  rewardBdt: number;
+  completedDate: string;
+  source: string;
+  createdAt: string;
+}
+
+export interface AdminAuditDeviceInfo {
+  deviceCount: number;
+  linkedTelegramIds: number[];
+  blockedReferralAttempts: number;
+}
+
+export interface AdminUserAuditPayload {
+  user: UserProfile;
+  referredByUser: AdminAuditReferrer | null;
+  referredMembers: AdminAuditReferredMember[];
+  referredMembersSummary: {
+    totalMembers: number;
+    totalAdsWatchedByMembers: number;
+    totalTasksByMembers: number;
+    activeMembersCount: number;
+    zeroAdMembersCount: number;
+  };
+  withdrawals: AdminAuditWithdrawal[];
+  recentCompletions: AdminAuditTaskCompletion[];
+  deviceInfo: AdminAuditDeviceInfo;
+}
+
 export function buildReferralLink(
   botUsername: string,
   _miniAppShortName: string,

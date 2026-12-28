@@ -20,6 +20,7 @@ import {
   createWithdrawalForUser,
   ensureUserAndBootstrap,
   getAdminOverview,
+  getAdminUserAudit,
   getBroadcastJobStatus,
   hatchBirdEggForUser,
   isSupabaseConfigured,
@@ -721,6 +722,26 @@ async function startServer() {
     } catch (err) {
       console.error('Admin overview error:', err);
       res.status(500).json({ error: 'Failed to load admin dashboard data.' });
+    }
+  });
+
+  app.get('/api/admin/user-audit', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    try {
+      const uid = typeof req.query.uid === 'string' ? req.query.uid.slice(0, 64) : '';
+      const result = await getAdminUserAudit(uid);
+      if (!result.ok) {
+        res.status(404).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Admin user audit error:', err);
+      res.status(500).json({ ok: false, error: 'Failed to load user audit data.' });
     }
   });
 
