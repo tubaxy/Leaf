@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -34,6 +34,8 @@ interface HomeViewProps {
   botUsername: string;
   miniAppShortName: string;
   settings?: AppSettings;
+  busyTaskId?: string | null;
+  adGuardBlocked?: boolean;
   onNavigate: (tab: TabKey) => void;
   onStartTask: (task: TaskItem) => void;
   onShareReferral: () => void;
@@ -52,6 +54,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   botUsername,
   miniAppShortName,
   settings,
+  busyTaskId = null,
+  adGuardBlocked = false,
   onNavigate,
   onStartTask,
   onShareReferral,
@@ -59,6 +63,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onNotify,
 }) => {
   const [copied, setCopied] = useState(false);
+  const insideTelegram =
+    typeof window !== 'undefined' && Boolean(window.Telegram?.WebApp?.initData);
+  const [adSdkReady, setAdSdkReady] = useState(
+    () => typeof window !== 'undefined' && Boolean(window.Adsgram),
+  );
+  const [adSdkTimedOut, setAdSdkTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (!insideTelegram || adGuardBlocked) return;
+    if (window.Adsgram) {
+      setAdSdkReady(true);
+      return;
+    }
+    setAdSdkTimedOut(false);
+    const interval = window.setInterval(() => {
+      if (window.Adsgram) {
+        setAdSdkReady(true);
+        window.clearInterval(interval);
+      }
+    }, 250);
+    const timeout = window.setTimeout(() => {
+      if (!window.Adsgram) {
+        setAdSdkTimedOut(true);
+      }
+      window.clearInterval(interval);
+    }, 8000);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+    };
+  }, [adGuardBlocked, insideTelegram]);
   const [giftCode, setGiftCode] = useState('');
   const [giftBusy, setGiftBusy] = useState(false);
   const [giftResult, setGiftResult] = useState<{
@@ -204,14 +239,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Wallet className="h-4 w-4 text-[#15803D]" strokeWidth={2} />
             Withdraw
           </button>
-          <button
-            type="button"
-            onClick={() => (primaryAdTask ? onStartTask(primaryAdTask) : onNavigate('tasks'))}
-            className="leaf-btn-primary flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap"
-          >
-            <Play className="h-4 w-4" strokeWidth={2} />
-            Watch Video
-          </button>
+          {(() => {
+            const isAdBusy = Boolean(primaryAdTask && busyTaskId === primaryAdTask.id);
+            const isAdWarmingUp = Boolean(
+              primaryAdTask && insideTelegram && !adSdkReady && !adSdkTimedOut && !adGuardBlocked,
+            );
+            const showAdLoading = isAdBusy || isAdWarmingUp;
+            return (
+              <button
+                type="button"
+                disabled={isAdBusy}
+                onClick={() => (primaryAdTask ? onStartTask(primaryAdTask) : onNavigate('tasks'))}
+                className="leaf-btn-primary flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap disabled:opacity-75"
+              >
+                {showAdLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
+                    Loading...
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4" strokeWidth={2} />
+                    Watch Video
+                  </>
+                )}
+              </button>
+            );
+          })()}
         </div>
       </section>
 

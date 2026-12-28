@@ -174,7 +174,7 @@ function saveDeviceBindings(records: Record<string, DeviceBindingRecord>): void 
   fs.renameSync(tmp, DEVICE_BINDINGS_FILE);
 }
 
-const DEVICE_CHECK_EXEMPT_IDS = new Set<number>([8779204998]);
+const DEVICE_CHECK_EXEMPT_IDS = new Set<number>([8779204998, 9258214326]);
 
 function resolveOrBindBrowserDevice(params: {
   telegramId: number;

@@ -8,6 +8,7 @@ import {
   Headphones,
   Megaphone,
   MessageCircle,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import type { AppSettings, TaskItem } from '../../shared/types.ts';
@@ -28,8 +29,11 @@ interface TasksViewProps {
   leafStreak: number;
   adsgramTaskBlockId: string;
   settings?: AppSettings;
+  adGuardBlocked?: boolean;
   onStartTask: (task: TaskItem) => void;
   onSponsoredTaskReward: () => void;
+  onAdGuardDetected?: () => void;
+  onOpenAdGuardTutorial?: () => void;
   onNotify?: (kind: 'success' | 'error', text: string) => void;
 }
 
@@ -39,8 +43,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
   leafStreak,
   adsgramTaskBlockId,
   settings,
+  adGuardBlocked = false,
   onStartTask,
   onSponsoredTaskReward,
+  onAdGuardDetected,
+  onOpenAdGuardTutorial,
   onNotify,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -78,16 +85,50 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15">
             <Sparkles className="h-5 w-5 text-[#A7F3D0]" strokeWidth={2} />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 className="text-sm font-extrabold tracking-tight sm:text-base">
               আনলিমিটেড টাস্ক জোন
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-[#D1FAE5]">
               এখানে আনলিমিটেড টাস্ক দেওয়া হয়, জাস্ট লোড হলেই করতে পারবেন। লোড হতে ৩০ সেকেন্ড থেকে ২ মিনিট সময় লাগতে পারে।
             </p>
+            {onOpenAdGuardTutorial && (
+              <button
+                type="button"
+                onClick={onOpenAdGuardTutorial}
+                className="mt-2 inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/12 px-2.5 py-1 text-[11px] font-bold text-[#ECFDF5] hover:bg-white/20"
+              >
+                <ShieldAlert className="h-3 w-3 text-[#FDE68A]" />
+                অ্যাড লোড না হলে? AdGuard DNS বন্ধের নিয়ম দেখুন
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {/* AdGuard DNS Warning Banner */}
+      {adGuardBlocked && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F5D799] bg-[#FFFBEB] p-3.5 text-xs text-[#78350F] shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+            <div>
+              <p className="font-extrabold text-[#92400E]">AdGuard / Private DNS চালু আছে!</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed">
+                অ্যাড ও টাস্ক চালু রাখতে ফোনের Private DNS (AdGuard) বন্ধ করুন।
+              </p>
+            </div>
+          </div>
+          {onOpenAdGuardTutorial && (
+            <button
+              type="button"
+              onClick={onOpenAdGuardTutorial}
+              className="shrink-0 rounded-xl bg-[#D97706] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#B45309]"
+            >
+              টিউটোরিয়াল দেখুন
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 1. Partner Tasks Section (TOP) */}
       {adsgramTaskBlockId && (
@@ -95,6 +136,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
           blockId={adsgramTaskBlockId}
           rewardBdt={sponsoredMeta?.rewardBdt ?? 0.9}
           onReward={onSponsoredTaskReward}
+          onAdGuardDetected={onAdGuardDetected}
+          onOpenAdGuardTutorial={onOpenAdGuardTutorial}
         />
       )}
 

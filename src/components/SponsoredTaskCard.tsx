@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
+import { checkAdGuardDnsBlock } from '../lib/adguard.ts';
 
 interface SponsoredTaskCardProps {
   blockId: string;
   rewardBdt: number;
   onReward: () => void;
+  onAdGuardDetected?: () => void;
+  onOpenAdGuardTutorial?: () => void;
 }
 
 type LoadStatus = 'loading' | 'ready' | 'empty';
@@ -19,12 +22,17 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   blockId,
   rewardBdt,
   onReward,
+  onAdGuardDetected,
+  onOpenAdGuardTutorial,
 }) => {
   const ref = useRef<HTMLElement | null>(null);
   const onRewardRef = useRef(onReward);
   onRewardRef.current = onReward;
+  const onAdGuardDetectedRef = useRef(onAdGuardDetected);
+  onAdGuardDetectedRef.current = onAdGuardDetected;
 
   const [status, setStatus] = useState<LoadStatus>('loading');
+  const [dnsBlocked, setDnsBlocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   const cleanBlockId = blockId.trim();
@@ -37,12 +45,20 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
     let disposed = false;
     setStatus('loading');
+    setDnsBlocked(false);
 
     const handleReward = () => {
       onRewardRef.current();
     };
     const handleEmpty = () => {
-      if (!disposed) setStatus('empty');
+      if (disposed) return;
+      setStatus('empty');
+      void checkAdGuardDnsBlock().then((res) => {
+        if (!disposed && res.blocked) {
+          setDnsBlocked(true);
+          onAdGuardDetectedRef.current?.();
+        }
+      });
     };
 
     const hasRenderedContent = () => {
@@ -164,18 +180,64 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
           {status === 'empty' && (
             <div className="flex flex-col items-center justify-center py-5 text-center">
-              <p className="text-sm font-bold text-[#0C2316]">এই মুহূর্তে নতুন টাস্ক পাওয়া যায়নি</p>
-              <p className="mt-1 text-xs text-[#506C5B]">
-                কিছুক্ষণ পর আবার চেষ্টা করুন — নতুন টাস্ক এলেই এখানে দেখা যাবে।
-              </p>
-              <button
-                type="button"
-                onClick={() => setAttempt((prev) => prev + 1)}
-                className="leaf-btn-primary mt-3.5 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-semibold"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Retry Load
-              </button>
+              {dnsBlocked ? (
+                <>
+                  <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FFF3E6] text-[#D97706] ring-1 ring-[#FCD9B6]">
+                    <ShieldAlert className="h-5 w-5" />
+                  </span>
+                  <p className="mt-2.5 text-sm font-extrabold text-[#92400E]">
+                    AdGuard / Private DNS চালু আছে!
+                  </p>
+                  <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#78350F]">
+                    অ্যাড ও টাস্ক লোড করতে ফোনের Settings থেকে AdGuard / Private DNS বন্ধ (Off) করুন।
+                  </p>
+                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                    {onOpenAdGuardTutorial && (
+                      <button
+                        type="button"
+                        onClick={onOpenAdGuardTutorial}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#D97706] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#B45309]"
+                      >
+                        বন্ধ করার নিয়ম দেখুন
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAttempt((prev) => prev + 1)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-4 text-xs font-semibold text-[#0C2316]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Retry Load
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-bold text-[#0C2316]">এই মুহূর্তে নতুন টাস্ক পাওয়া যায়নি</p>
+                  <p className="mt-1 text-xs text-[#506C5B]">
+                    কিছুক্ষণ পর আবার চেষ্টা করুন — নতুন টাস্ক এলেই এখানে দেখা যাবে।
+                  </p>
+                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAttempt((prev) => prev + 1)}
+                      className="leaf-btn-primary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-semibold"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Retry Load
+                    </button>
+                    {onOpenAdGuardTutorial && (
+                      <button
+                        type="button"
+                        onClick={onOpenAdGuardTutorial}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F5D799] bg-[#FFFBEB] px-3.5 text-xs font-bold text-[#B45309]"
+                      >
+                        AdGuard DNS? নিয়ম দেখুন
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
 

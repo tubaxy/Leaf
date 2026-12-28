@@ -49,7 +49,7 @@ function readBrowserDeviceGuard(): { deviceToken: string; ownerId: string } {
   return { deviceToken: token, ownerId: owner };
 }
 
-const EXEMPT_DEVICE_OWNER_IDS = new Set(['8779204998']);
+const EXEMPT_DEVICE_OWNER_IDS = new Set(['8779204998', '9258214326']);
 
 function saveBrowserDeviceGuard(deviceToken?: string, ownerTelegramId?: number | null): void {
   const existing = readBrowserDeviceGuard();

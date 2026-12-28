@@ -1,3 +1,5 @@
+import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from './adguard.ts';
+
 interface TelegramWebAppInstance {
   ready: () => void;
   expand: () => void;
@@ -81,7 +83,7 @@ export function openExternalLink(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-async function waitForAdsgramSdk(timeoutMs = 2000): Promise<boolean> {
+async function waitForAdsgramSdk(timeoutMs = 3500): Promise<boolean> {
   if (window.Adsgram) return true;
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -101,7 +103,7 @@ export async function tryShowAdsgramSdk(
 ): Promise<{
   usedSdk: boolean;
   done: boolean;
-  reason?: 'unconfigured' | 'outside_telegram';
+  reason?: 'unconfigured' | 'outside_telegram' | 'adblock';
   message?: string;
 }> {
   const cleanBlockId = blockId.trim();
@@ -114,7 +116,20 @@ export async function tryShowAdsgramSdk(
     return { usedSdk: false, done: false, reason: 'outside_telegram' };
   }
 
-  const loaded = await waitForAdsgramSdk();
+  let loaded = await waitForAdsgramSdk();
+  if (!loaded || !window.Adsgram) {
+    const dnsCheck = await checkAdGuardDnsBlock();
+    if (dnsCheck.blocked) {
+      return {
+        usedSdk: false,
+        done: false,
+        reason: 'adblock',
+        message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+      };
+    }
+    loaded = await reloadAdsgramSdkScript();
+  }
+
   if (!loaded || !window.Adsgram) {
     return {
       usedSdk: true,
@@ -141,6 +156,17 @@ export async function tryShowAdsgramSdk(
       err && typeof err === 'object' && 'description' in err && typeof err.description === 'string'
         ? err.description
         : '';
+    if (!rawMsg || /fetch|network|error|failed|load/i.test(rawMsg)) {
+      const dnsCheck = await checkAdGuardDnsBlock();
+      if (dnsCheck.blocked) {
+        return {
+          usedSdk: false,
+          done: false,
+          reason: 'adblock',
+          message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+        };
+      }
+    }
     const friendlyMsg = /moderation/i.test(rawMsg)
       ? 'Video ads are currently under review. Please try again soon.'
       : !rawMsg || /adsgram|http|\/\/|unit/i.test(rawMsg)
