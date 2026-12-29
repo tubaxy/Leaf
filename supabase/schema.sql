@@ -301,7 +301,7 @@ where id in ('adsgram-reward-2', 'join-official-channel', 'join-community-group'
 
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
-  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 999999, 15, null, '66932', 1),
+  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳0.80 per ad.', 'adsgram', 0.80, 999999, 15, null, '66932', 1),
   ('ad-view-special', 'Ad View Special', 'Ad View Task 1', 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।', 'social', 2.00, 999999, 18000, 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2', null, 2),
   ('ad-view-special-2', 'Ad View Task 2', 'Ad View Task 2', 'লিংক ভিজিট করে সহজেই ৳১.০০ বোনাস জিতে নিন।', 'social', 1.00, 999999, 18000, 'https://uplcm.com/4/9508141', null, 3),
   ('channel-join-onetime', 'Join Official Channel', 'অফিসিয়াল চ্যানেল জয়েন', 'অফিসিয়াল টেলিগ্রাম চ্যানেলে জয়েন করে একবারেই ৳২.০০ বোনাস নিন।', 'telegram', 2.00, 1, 0, null, null, 4),

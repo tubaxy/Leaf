@@ -320,7 +320,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* 2. Premium Split Gradient Balance Card */}
-      <section className="leaf-balance-surface overflow-hidden p-5 sm:p-6">
+      <div>
+        <section className="leaf-balance-surface overflow-hidden p-5 sm:p-6">
         <LeafWatermark className="-right-10 -bottom-10 h-36 w-36 rotate-[18deg]" opacity={0.08} />
 
         <div className="relative z-10 grid grid-cols-2 divide-x divide-[#CBE4D0]">
@@ -428,7 +429,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
         )}
-      </section>
+        </section>
+
+        <div className="mt-2 rounded-xl border border-[#D4E9D8] bg-[#F5FBF6] px-3.5 py-2 text-center text-xs font-bold text-[#15803D] tabular-nums">
+          Per ad {(primaryAdTask?.rewardBdt ?? 0.8).toFixed(2)}৳
+        </div>
+      </div>
 
       {/* 2.5 Gift Code Redeem Card */}
       <section className="leaf-card p-4 sm:p-5">
