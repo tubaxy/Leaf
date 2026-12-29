@@ -432,7 +432,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
 
         <div className="mt-2 rounded-xl border border-[#D4E9D8] bg-[#F5FBF6] px-3.5 py-2 text-center text-xs font-bold text-[#15803D] tabular-nums">
-          Per ad {(primaryAdTask?.rewardBdt ?? 0.8).toFixed(2)}৳
+          প্রতি ৩০ সেকেন্ডের এড{' '}
+          {(primaryAdTask?.rewardBdt ?? 0.8)
+            .toFixed(2)
+            .replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)])}{' '}
+          টাকা
         </div>
       </div>
 
