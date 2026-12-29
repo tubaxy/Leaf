@@ -386,12 +386,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }}
                 className="leaf-btn-primary flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-65"
               >
-                {isAdBusy ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
-                    অ্যাড চলছে...
-                  </>
-                ) : isAdWarmingUp || isCooldown ? (
+                {isAdBusy || isAdWarmingUp || isCooldown ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
                     অ্যাড লোড হচ্ছে...
