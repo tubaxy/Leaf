@@ -40,9 +40,10 @@ import { WithdrawView } from './components/WithdrawView.tsx';
 import { ProfileView } from './components/ProfileView.tsx';
 import { AdsgramModal } from './components/AdsgramModal.tsx';
 import { AdGuardTutorialModal } from './components/AdGuardTutorialModal.tsx';
+import { AdLoadTimeoutModal } from './components/AdLoadTimeoutModal.tsx';
 import { GlobalNoticeModal } from './components/GlobalNoticeModal.tsx';
 import { SupportWidget } from './components/SupportWidget.tsx';
-import { checkAdGuardDnsBlock } from './lib/adguard.ts';
+import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from './lib/adguard.ts';
 
 const NAV_ITEMS: { id: TabKey; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
@@ -63,6 +64,8 @@ export default function App() {
   const [multiAccountDismissed, setMultiAccountDismissed] = useState(false);
   const [adGuardBlocked, setAdGuardBlocked] = useState(false);
   const [adGuardModalOpen, setAdGuardModalOpen] = useState(false);
+  const [adTimeoutModalOpen, setAdTimeoutModalOpen] = useState(false);
+  const [adRetryNonce, setAdRetryNonce] = useState(0);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const refreshingRef = useRef(false);
 
@@ -228,6 +231,9 @@ export default function App() {
           await finishTaskCompletion(task, 'adsgram');
         } else {
           triggerHaptic('error');
+          if (sdkResult.reason === 'timeout' || sdkResult.reason === 'too_long_session') {
+            setAdTimeoutModalOpen(true);
+          }
           showToast(
             'error',
             sdkResult.message || 'পুরো ভিডিও দেখার পর বোনাস যোগ হবে, অনুগ্রহ করে আবার চেষ্টা করুন।',
@@ -435,12 +441,19 @@ export default function App() {
             tasks={data.tasks}
             botUsername={data.botUsername}
             miniAppShortName={data.miniAppShortName}
+            adsgramBlockId={data.adsgramBlockId}
+            adsgramBlockId2={data.adsgramBlockId2}
             settings={data.settings}
             busyTaskId={busyTaskId}
             adGuardBlocked={adGuardBlocked}
+            adRetryNonce={adRetryNonce}
             onNavigate={setActiveTab}
             onStartTask={handleStartTask}
             onShareReferral={handleShareReferral}
+            onAdLoadTimeout={() => {
+              triggerHaptic('error');
+              setAdTimeoutModalOpen(true);
+            }}
             onPayloadUpdate={setData}
             onNotify={showToast}
           />
@@ -461,6 +474,10 @@ export default function App() {
               setAdGuardModalOpen(true);
             }}
             onOpenAdGuardTutorial={() => setAdGuardModalOpen(true)}
+            onAdLoadTimeout={() => {
+              triggerHaptic('error');
+              setAdTimeoutModalOpen(true);
+            }}
             onNotify={showToast}
           />
         )}
@@ -621,7 +638,19 @@ export default function App() {
         onResolved={() => {
           setAdGuardBlocked(false);
           setAdGuardModalOpen(false);
+          setAdRetryNonce((n) => n + 1);
           showToast('success', '🎉 AdGuard DNS বন্ধ হয়েছে! এখন সব অ্যাড ও টাস্ক চলবে।');
+        }}
+      />
+
+      {/* 1.5-Minute Ad Load Timeout Popup */}
+      <AdLoadTimeoutModal
+        open={adTimeoutModalOpen}
+        onClose={() => setAdTimeoutModalOpen(false)}
+        onRetry={() => {
+          setAdTimeoutModalOpen(false);
+          void reloadAdsgramSdkScript(true);
+          setAdRetryNonce((n) => n + 1);
         }}
       />
 

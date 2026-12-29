@@ -8,6 +8,7 @@ interface SponsoredTaskCardProps {
   onReward: () => void;
   onAdGuardDetected?: () => void;
   onOpenAdGuardTutorial?: () => void;
+  onAdLoadTimeout?: () => void;
 }
 
 type LoadStatus = 'loading' | 'ready' | 'empty';
@@ -24,6 +25,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   onReward,
   onAdGuardDetected,
   onOpenAdGuardTutorial,
+  onAdLoadTimeout,
 }) => {
   const ref = useRef<HTMLElement | null>(null);
   const goSlotRef = useRef<HTMLDivElement | null>(null);
@@ -32,6 +34,8 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   onRewardRef.current = onReward;
   const onAdGuardDetectedRef = useRef(onAdGuardDetected);
   onAdGuardDetectedRef.current = onAdGuardDetected;
+  const onAdLoadTimeoutRef = useRef(onAdLoadTimeout);
+  onAdLoadTimeoutRef.current = onAdLoadTimeout;
 
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [dnsBlocked, setDnsBlocked] = useState(false);
@@ -150,12 +154,21 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       }
     }, 250);
 
-    // Stop spinning after 2 minutes if no banner event fired
+    // Enforce 1.5-minute (90s) timeout if no banner renders
     const timeout = window.setTimeout(() => {
       if (!disposed && !hasRenderedContent()) {
         setStatus('empty');
+        void checkAdGuardDnsBlock().then((res) => {
+          if (disposed) return;
+          if (res.blocked) {
+            setDnsBlocked(true);
+            onAdGuardDetectedRef.current?.();
+          } else {
+            onAdLoadTimeoutRef.current?.();
+          }
+        });
       }
-    }, 120_000);
+    }, 90_000);
 
     return () => {
       disposed = true;
@@ -233,7 +246,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                 নতুন টাস্ক লোড হচ্ছে...
               </p>
               <p className="mt-1 text-xs text-[#506C5B]">
-                লোড হতে ৩০ সেকেন্ড থেকে ২ মিনিট সময় লাগতে পারে, অনুগ্রহ করে অপেক্ষা করুন।
+                সর্বোচ্চ ১.৫ মিনিটের মধ্যে টাস্ক লোড হবে, অনুগ্রহ করে অপেক্ষা করুন।
               </p>
               <div className="mt-4 w-full space-y-2.5">
                 <div className="flex items-center gap-3 rounded-xl border border-[#DCECE0] bg-[#EFF7F1] p-3">
@@ -320,15 +333,6 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                       <RefreshCw className="h-3.5 w-3.5" />
                       Retry Load
                     </button>
-                    {onOpenAdGuardTutorial && (
-                      <button
-                        type="button"
-                        onClick={onOpenAdGuardTutorial}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F5D799] bg-[#FFFBEB] px-3.5 text-xs font-bold text-[#B45309]"
-                      >
-                        AdGuard DNS? নিয়ম দেখুন
-                      </button>
-                    )}
                   </div>
                 </>
               )}

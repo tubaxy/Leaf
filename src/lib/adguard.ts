@@ -50,31 +50,84 @@ export async function checkAdGuardDnsBlock(): Promise<{
   return { blocked: false, offline: false };
 }
 
+let inFlightReload: Promise<boolean> | null = null;
+
 /**
- * Attempts to dynamically reload the Adsgram SDK script after the user turns off AdGuard DNS.
+ * Waits for an already-present Adsgram `<script>` tag to finish loading, or
+ * dynamically reloads it if no valid tag is loading (e.g. after AdGuard DNS is turned off).
+ * Never injects duplicate `sad.min.js` tags concurrently.
  */
-export async function reloadAdsgramSdkScript(): Promise<boolean> {
+export async function reloadAdsgramSdkScript(forceReplace = false): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   if (window.Adsgram) return true;
+  if (inFlightReload) return inFlightReload;
 
-  return new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-adsgram-retry="1"]');
-    existing?.remove();
+  inFlightReload = new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      inFlightReload = null;
+      resolve(ok || Boolean(window.Adsgram));
+    };
+
+    const existingPrimary = document.querySelector<HTMLScriptElement>(
+      'script[src*="sad.adsgram.ai/js/sad.min.js"]',
+    );
+
+    if (existingPrimary && !forceReplace && existingPrimary.dataset.adsgramFailed !== '1') {
+      const start = Date.now();
+      const poll = window.setInterval(() => {
+        if (window.Adsgram) {
+          window.clearInterval(poll);
+          finish(true);
+          return;
+        }
+        if (existingPrimary.dataset.adsgramFailed === '1' || Date.now() - start > 8000) {
+          window.clearInterval(poll);
+          // Existing script stalled or failed; replace cleanly
+          existingPrimary.dataset.adsgramFailed = '1';
+          inFlightReload = null;
+          void reloadAdsgramSdkScript(true).then(resolve);
+        }
+      }, 150);
+
+      existingPrimary.addEventListener(
+        'error',
+        () => {
+          existingPrimary.dataset.adsgramFailed = '1';
+        },
+        { once: true },
+      );
+      return;
+    }
+
+    const oldRetries = document.querySelectorAll<HTMLScriptElement>('script[data-adsgram-retry="1"]');
+    oldRetries.forEach((node) => node.remove());
+    if (forceReplace && existingPrimary) {
+      existingPrimary.remove();
+    }
 
     const script = document.createElement('script');
     script.src = `https://sad.adsgram.ai/js/sad.min.js?retry=${Date.now()}`;
     script.async = true;
     script.dataset.adsgramRetry = '1';
 
-    const timeout = window.setTimeout(() => resolve(Boolean(window.Adsgram)), 4000);
+    const timeout = window.setTimeout(() => {
+      if (!window.Adsgram) {
+        script.dataset.adsgramFailed = '1';
+      }
+      finish(Boolean(window.Adsgram));
+    }, 7000);
+
     script.onload = () => {
       window.clearTimeout(timeout);
-      resolve(Boolean(window.Adsgram));
+      finish(Boolean(window.Adsgram));
     };
     script.onerror = () => {
       window.clearTimeout(timeout);
-      resolve(false);
+      script.dataset.adsgramFailed = '1';
+      finish(false);
     };
     document.head.appendChild(script);
   });
+
+  return inFlightReload;
 }

@@ -27,9 +27,12 @@ import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import { redeemGiftCode } from '../lib/api.ts';
 import {
+  ADSGRAM_LOAD_TIMEOUT_MS,
+  getAdsgramCooldownRemainingMs,
   isValidAdsgramVideoBlockId,
   openExternalLink,
   triggerHaptic,
+  warmUpAdsgramController,
 } from '../lib/telegram.ts';
 import { reloadAdsgramSdkScript } from '../lib/adguard.ts';
 
@@ -38,12 +41,16 @@ interface HomeViewProps {
   tasks: TaskItem[];
   botUsername: string;
   miniAppShortName: string;
+  adsgramBlockId?: string;
+  adsgramBlockId2?: string;
   settings?: AppSettings;
   busyTaskId?: string | null;
   adGuardBlocked?: boolean;
+  adRetryNonce?: number;
   onNavigate: (tab: TabKey) => void;
   onStartTask: (task: TaskItem) => void;
   onShareReferral: () => void;
+  onAdLoadTimeout?: () => void;
   onPayloadUpdate?: (payload: AppBootstrapPayload) => void;
   onNotify?: (kind: 'success' | 'error', text: string) => void;
 }
@@ -58,12 +65,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   tasks,
   botUsername,
   miniAppShortName,
+  adsgramBlockId,
+  adsgramBlockId2,
   settings,
   busyTaskId = null,
   adGuardBlocked = false,
+  adRetryNonce = 0,
   onNavigate,
   onStartTask,
   onShareReferral,
+  onAdLoadTimeout,
   onPayloadUpdate,
   onNotify,
 }) => {
@@ -74,46 +85,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => typeof window !== 'undefined' && Boolean(window.Adsgram),
   );
   const [adSdkTimedOut, setAdSdkTimedOut] = useState(false);
-
-  useEffect(() => {
-    if (!insideTelegram || adGuardBlocked) return;
-    if (window.Adsgram) {
-      setAdSdkReady(true);
-      return;
-    }
-    setAdSdkTimedOut(false);
-    void reloadAdsgramSdkScript().then((loaded) => {
-      if (loaded || window.Adsgram) {
-        setAdSdkReady(true);
-      }
-    });
-    const interval = window.setInterval(() => {
-      if (window.Adsgram) {
-        setAdSdkReady(true);
-        window.clearInterval(interval);
-      }
-    }, 250);
-    const timeout = window.setTimeout(() => {
-      if (!window.Adsgram) {
-        setAdSdkTimedOut(true);
-      }
-      window.clearInterval(interval);
-    }, 8000);
-    return () => {
-      window.clearInterval(interval);
-      window.clearTimeout(timeout);
-    };
-  }, [adGuardBlocked, insideTelegram]);
-  const [giftCode, setGiftCode] = useState('');
-  const [giftBusy, setGiftBusy] = useState(false);
-  const [giftResult, setGiftResult] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
-  const channelUrl = safeHttpUrl(settings?.channelUrl);
-  const paymentGroupUrl = safeHttpUrl(settings?.paymentGroupUrl);
-  const supportUrl = safeHttpUrl(settings?.supportUrl);
-  const hasCommunityLinks = Boolean(channelUrl || paymentGroupUrl || supportUrl);
+  const [cooldownMs, setCooldownMs] = useState(() => getAdsgramCooldownRemainingMs());
 
   const videoAdTasks = tasks.filter(
     (t) =>
@@ -124,6 +96,105 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
   const primaryAdTask = videoAdTasks.find((t) => t.completedToday < t.dailyLimit) || null;
   const allVideoAdsDoneToday = videoAdTasks.length > 0 && !primaryAdTask;
+  const primaryBlockTarget = primaryAdTask?.adsgramBlockId || adsgramBlockId;
+
+  useEffect(() => {
+    if (!insideTelegram || adGuardBlocked) return;
+    let disposed = false;
+
+    if (window.Adsgram) {
+      warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+      setAdSdkReady(true);
+      setAdSdkTimedOut(false);
+      return;
+    }
+
+    setAdSdkReady(false);
+    setAdSdkTimedOut(false);
+
+    // Wait cleanly for the primary sad.min.js script without double-injecting
+    void reloadAdsgramSdkScript(false).then((loaded) => {
+      if (!disposed && (loaded || window.Adsgram)) {
+        warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+        setAdSdkReady(true);
+      }
+    });
+
+    const interval = window.setInterval(() => {
+      if (window.Adsgram && !disposed) {
+        warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+        setAdSdkReady(true);
+        window.clearInterval(interval);
+      }
+    }, 250);
+
+    // Gentle mid-flight retry at 15s & 45s if CDN connection stalled
+    const retry15 = window.setTimeout(() => {
+      if (!disposed && !window.Adsgram) {
+        void reloadAdsgramSdkScript(true).then((loaded) => {
+          if (!disposed && (loaded || window.Adsgram)) {
+            warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+            setAdSdkReady(true);
+          }
+        });
+      }
+    }, 15_000);
+
+    const retry45 = window.setTimeout(() => {
+      if (!disposed && !window.Adsgram) {
+        void reloadAdsgramSdkScript(true).then((loaded) => {
+          if (!disposed && (loaded || window.Adsgram)) {
+            warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+            setAdSdkReady(true);
+          }
+        });
+      }
+    }, 45_000);
+
+    // Strict 1.5-minute (90s) timeout -> show popup telling user to exit & reopen app
+    const timeout = window.setTimeout(() => {
+      if (!disposed && !window.Adsgram) {
+        setAdSdkTimedOut(true);
+        onAdLoadTimeout?.();
+      }
+      window.clearInterval(interval);
+    }, ADSGRAM_LOAD_TIMEOUT_MS);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      window.clearTimeout(retry15);
+      window.clearTimeout(retry45);
+      window.clearTimeout(timeout);
+    };
+  }, [adGuardBlocked, adRetryNonce, adsgramBlockId2, insideTelegram, onAdLoadTimeout, primaryBlockTarget]);
+
+  // Keep Watch Video button disabled during Adsgram's 5s post-reward cooldown
+  useEffect(() => {
+    const syncCooldown = () => {
+      const rem = getAdsgramCooldownRemainingMs();
+      setCooldownMs(rem);
+      return rem;
+    };
+    const rem = syncCooldown();
+    if (rem <= 0 && !busyTaskId) return;
+    const id = window.setInterval(() => {
+      if (syncCooldown() <= 0 && !busyTaskId) {
+        window.clearInterval(id);
+      }
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [busyTaskId, user.adsWatched]);
+  const [giftCode, setGiftCode] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftResult, setGiftResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const channelUrl = safeHttpUrl(settings?.channelUrl);
+  const paymentGroupUrl = safeHttpUrl(settings?.paymentGroupUrl);
+  const supportUrl = safeHttpUrl(settings?.supportUrl);
+  const hasCommunityLinks = Boolean(channelUrl || paymentGroupUrl || supportUrl);
 
   const inviteLink = buildReferralLink(botUsername, miniAppShortName, user.referralCode);
 
@@ -257,14 +328,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
           {(() => {
             const isAdBusy = Boolean(primaryAdTask && busyTaskId === primaryAdTask.id);
+            const isCooldown = Boolean(primaryAdTask && cooldownMs > 0);
             const isAdWarmingUp = Boolean(
               primaryAdTask && insideTelegram && !adSdkReady && !adSdkTimedOut && !adGuardBlocked,
             );
-            const showAdLoading = isAdBusy || isAdWarmingUp;
+            const isAdNotReady = Boolean(
+              primaryAdTask && insideTelegram && (!adSdkReady || adGuardBlocked || adSdkTimedOut),
+            );
+            const buttonDisabled = Boolean(isAdBusy || isCooldown || isAdNotReady);
+
             return (
               <button
                 type="button"
-                disabled={isAdBusy}
+                disabled={buttonDisabled}
                 onClick={() => {
                   if (primaryAdTask) {
                     onStartTask(primaryAdTask);
@@ -278,23 +354,56 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onNavigate('tasks');
                   }
                 }}
-                className="leaf-btn-primary flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap disabled:opacity-75"
+                className="leaf-btn-primary flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-65"
               >
-                {showAdLoading ? (
+                {isAdBusy ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
-                    Loading...
+                    অ্যাড চলছে...
+                  </>
+                ) : isAdWarmingUp ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
+                    অ্যাড লোড হচ্ছে...
+                  </>
+                ) : isCooldown ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
+                    তৈরি হচ্ছে ({Math.ceil(cooldownMs / 1000)}s)
+                  </>
+                ) : adGuardBlocked && primaryAdTask ? (
+                  <>
+                    <Play className="h-4 w-4" strokeWidth={2} />
+                    DNS বন্ধ করুন
+                  </>
+                ) : adSdkTimedOut && primaryAdTask && !adSdkReady ? (
+                  <>
+                    <Play className="h-4 w-4" strokeWidth={2} />
+                    লোড হয়নি
                   </>
                 ) : (
                   <>
                     <Play className="h-4 w-4" strokeWidth={2} />
-                    Watch Video
+                    অ্যাড দেখুন
                   </>
                 )}
               </button>
             );
           })()}
         </div>
+
+        {primaryAdTask && insideTelegram && adSdkTimedOut && !adSdkReady && !adGuardBlocked && (
+          <div className="relative z-10 mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#F5C6C6] bg-[#FEF2F2] px-3 py-2 text-[11px] font-semibold text-[#B91C1C]">
+            <span>১.৫ মিনিটে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।</span>
+            <button
+              type="button"
+              onClick={() => onAdLoadTimeout?.()}
+              className="shrink-0 rounded-lg bg-[#DC2626] px-2.5 py-1 text-[10px] font-bold text-white"
+            >
+              সমাধান
+            </button>
+          </div>
+        )}
       </section>
 
       {/* 2.5 Gift Code Redeem Card */}

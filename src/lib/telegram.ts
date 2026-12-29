@@ -3,6 +3,7 @@ import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from './adguard.ts';
 interface TelegramWebAppInstance {
   ready: () => void;
   expand: () => void;
+  close?: () => void;
   initData?: string;
   initDataUnsafe?: {
     start_param?: string;
@@ -120,7 +121,47 @@ export function normalizeAdsgramVideoBlockId(blockId?: string | null): string {
   return '';
 }
 
+export const ADSGRAM_LOAD_TIMEOUT_MS = 90_000;
+
+export function closeOrRestartMiniApp() {
+  const tg = window.Telegram?.WebApp;
+  if (tg?.close) {
+    try {
+      tg.close();
+      return;
+    } catch {
+      // Fallback to reload if close is unavailable
+    }
+  }
+  window.location.reload();
+}
+
+export function warmUpAdsgramController(
+  blockId?: string | null,
+  fallbackBlockId?: string | null,
+): boolean {
+  if (typeof window === 'undefined' || !window.Adsgram) return false;
+  const primaryId = normalizeAdsgramVideoBlockId(blockId);
+  const secondaryId = normalizeAdsgramVideoBlockId(fallbackBlockId);
+  try {
+    if (primaryId) {
+      window.Adsgram.init({ blockId: primaryId, debug: false });
+    }
+    if (secondaryId && secondaryId !== primaryId) {
+      window.Adsgram.init({ blockId: secondaryId, debug: false });
+    }
+    return Boolean(primaryId || secondaryId);
+  } catch {
+    return false;
+  }
+}
+
 let lastAdCompletedAt = 0;
+
+export function getAdsgramCooldownRemainingMs(): number {
+  if (lastAdCompletedAt <= 0) return 0;
+  return Math.max(0, 5200 - (Date.now() - lastAdCompletedAt));
+}
 
 interface SingleAttemptResult {
   done: boolean;
@@ -128,10 +169,14 @@ interface SingleAttemptResult {
   bannerNotFound: boolean;
   nonStopShow: boolean;
   tooLongSession: boolean;
+  timedOut: boolean;
   rawMsg: string;
 }
 
-async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAttemptResult> {
+async function runSingleAdsgramAttempt(
+  targetBlockId: string,
+  timeoutMs = ADSGRAM_LOAD_TIMEOUT_MS,
+): Promise<SingleAttemptResult> {
   if (!window.Adsgram) {
     return {
       done: false,
@@ -139,6 +184,7 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
       bannerNotFound: false,
       nonStopShow: false,
       tooLongSession: false,
+      timedOut: false,
       rawMsg: 'Adsgram not loaded',
     };
   }
@@ -147,6 +193,8 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
   let nonStopShow = false;
   let tooLongSession = false;
   let skipped = false;
+  let timedOut = false;
+  let timeoutId: number | null = null;
 
   const controller = window.Adsgram.init({ blockId: targetBlockId, debug: false });
   const handleBannerNotFound = () => {
@@ -174,7 +222,24 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
     controller.addEventListener?.('onSkip', handleSkip);
     controller.addEventListener?.('onError', handleError);
 
-    const res = await controller.show();
+    // Call show() synchronously without prior awaits when SDK is loaded so mobile
+    // WebViews keep user gesture activation intact for smooth video playback.
+    const showPromise = controller.show();
+    const res = await Promise.race([
+      showPromise,
+      new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          timedOut = true;
+          try {
+            controller.destroy?.();
+          } catch {
+            // Ignore cleanup failure on stalled player
+          }
+          reject(new Error('Ad load timed out'));
+        }, timeoutMs);
+      }),
+    ]);
+
     const rawMsg = typeof res?.description === 'string' ? res.description : '';
     if (res?.done) {
       return {
@@ -183,6 +248,7 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
         bannerNotFound: false,
         nonStopShow: false,
         tooLongSession: false,
+        timedOut: false,
         rawMsg: '',
       };
     }
@@ -193,6 +259,7 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
         bannerNotFound || /no available ad|no ads|no banner|not found/i.test(rawMsg),
       nonStopShow: nonStopShow || /too often|non-?stop/i.test(rawMsg),
       tooLongSession: tooLongSession || /session.*old|too long/i.test(rawMsg),
+      timedOut,
       rawMsg,
     };
   } catch (err) {
@@ -209,9 +276,13 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
         bannerNotFound || /no available ad|no ads|no banner|not found/i.test(rawMsg),
       nonStopShow: nonStopShow || /too often|non-?stop/i.test(rawMsg),
       tooLongSession: tooLongSession || /session.*old|too long/i.test(rawMsg),
+      timedOut,
       rawMsg,
     };
   } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
     try {
       controller.removeEventListener?.('onBannerNotFound', handleBannerNotFound);
       controller.removeEventListener?.('onNonStopShow', handleNonStopShow);
@@ -226,9 +297,9 @@ async function runSingleAdsgramAttempt(targetBlockId: string): Promise<SingleAtt
 
 /**
  * Displays a real Adsgram rewarded video/interstitial ad inside Telegram WebApp.
- * Automatically retries transient no-fills, switches to backup blockId when
- * available, suppresses blocking native Adsgram alert modals, and never grants
- * fake rewards when no real ad completes.
+ * Preserves synchronous user-gesture activation when SDK is loaded, supports
+ * automatic retry & backup blockId fallback, enforces a 90s timeout, and never
+ * grants fake rewards when no real ad completes.
  */
 export async function tryShowAdsgramSdk(
   blockId: string,
@@ -236,7 +307,14 @@ export async function tryShowAdsgramSdk(
 ): Promise<{
   usedSdk: boolean;
   done: boolean;
-  reason?: 'unconfigured' | 'outside_telegram' | 'adblock' | 'no_fill' | 'too_long_session' | 'rate_limit';
+  reason?:
+    | 'unconfigured'
+    | 'outside_telegram'
+    | 'adblock'
+    | 'no_fill'
+    | 'too_long_session'
+    | 'rate_limit'
+    | 'timeout';
   message?: string;
 }> {
   const primaryId = normalizeAdsgramVideoBlockId(blockId);
@@ -251,43 +329,44 @@ export async function tryShowAdsgramSdk(
     return { usedSdk: false, done: false, reason: 'outside_telegram' };
   }
 
-  let loaded = await waitForAdsgramSdk();
-  if (!loaded || !window.Adsgram) {
-    const dnsCheck = await checkAdGuardDnsBlock();
-    if (dnsCheck.blocked) {
+  const deadline = Date.now() + ADSGRAM_LOAD_TIMEOUT_MS;
+
+  if (!window.Adsgram) {
+    let loaded = await waitForAdsgramSdk();
+    if (!loaded || !window.Adsgram) {
+      const dnsCheck = await checkAdGuardDnsBlock();
+      if (dnsCheck.blocked) {
+        return {
+          usedSdk: false,
+          done: false,
+          reason: 'adblock',
+          message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+        };
+      }
+      loaded = await reloadAdsgramSdkScript();
+      if (loaded && !window.Adsgram) {
+        loaded = await waitForAdsgramSdk(2000);
+      }
+    }
+
+    if (!loaded || !window.Adsgram) {
       return {
-        usedSdk: false,
+        usedSdk: true,
         done: false,
-        reason: 'adblock',
-        message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+        reason: 'timeout',
+        message: '১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
       };
     }
-    loaded = await reloadAdsgramSdkScript();
-    if (loaded && !window.Adsgram) {
-      loaded = await waitForAdsgramSdk(2000);
-    }
   }
 
-  if (!loaded || !window.Adsgram) {
-    return {
-      usedSdk: true,
-      done: false,
-      message: 'অ্যাড লোড হচ্ছে — কয়েক সেকেন্ড পর আবার চেষ্টা করুন।',
-    };
-  }
-
-  // Respect Adsgram's 5-second cooldown between consecutive rewards so users
-  // never hit "trying to watch ads too often" errors when tapping right away.
-  if (lastAdCompletedAt > 0) {
-    const sinceLast = Date.now() - lastAdCompletedAt;
-    if (sinceLast < 5200) {
-      await new Promise((resolve) => window.setTimeout(resolve, 5200 - sinceLast));
-    }
+  const remainingCooldown = getAdsgramCooldownRemainingMs();
+  if (remainingCooldown > 0) {
+    await new Promise((resolve) => window.setTimeout(resolve, remainingCooldown));
   }
 
   // Attempt sequence:
-  // 1) Primary block
-  // 2) Short delay + automatic retry of primary on transient no-fill/load error
+  // 1) Primary block immediately on user tap
+  // 2) Short delay + automatic retry on transient no-fill/load error
   // 3) Distinct backup block (if configured in Admin Settings / .env)
   const attempts: string[] = [initialId, initialId];
   if (secondaryId && secondaryId !== initialId) {
@@ -296,19 +375,38 @@ export async function tryShowAdsgramSdk(
 
   let lastResult: SingleAttemptResult | null = null;
   for (let i = 0; i < attempts.length; i++) {
-    if (i > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, 750));
+    const remainingBudget = deadline - Date.now();
+    if (remainingBudget <= 1000) {
+      return {
+        usedSdk: true,
+        done: false,
+        reason: 'timeout',
+        message: '১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+      };
     }
-    const res = await runSingleAdsgramAttempt(attempts[i]);
+
+    if (i > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, 650));
+    }
+    const res = await runSingleAdsgramAttempt(attempts[i], Math.min(35_000, remainingBudget));
     lastResult = res;
 
     if (res.done) {
       lastAdCompletedAt = Date.now();
       return { usedSdk: true, done: true, message: '' };
     }
-    if (res.skipped || res.tooLongSession || res.nonStopShow) {
+    if (res.skipped || res.tooLongSession || res.nonStopShow || res.timedOut) {
       break;
     }
+  }
+
+  if (lastResult?.timedOut) {
+    return {
+      usedSdk: true,
+      done: false,
+      reason: 'timeout',
+      message: '১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+    };
   }
 
   if (lastResult?.skipped) {
@@ -324,7 +422,7 @@ export async function tryShowAdsgramSdk(
       usedSdk: true,
       done: false,
       reason: 'too_long_session',
-      message: 'সেশন পুরনো হয়ে গেছে — উপরে ⋮ থেকে Reload দিয়ে আবার চেষ্টা করুন।',
+      message: 'সেশন পুরনো হয়ে গেছে — অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
     };
   }
 
