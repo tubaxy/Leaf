@@ -245,6 +245,9 @@ $$;
 -- =====================================================================
 -- Atomic RPC: Request Withdrawal
 -- =====================================================================
+-- Drop legacy 5-arg overload if it exists to avoid PostgREST PGRST203 ambiguity
+drop function if exists public.request_withdrawal(uuid, text, numeric, text, text);
+
 create or replace function public.request_withdrawal(
   p_user_id uuid,
   p_method text,

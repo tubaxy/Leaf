@@ -2103,15 +2103,20 @@ export async function createWithdrawalForUser(
       };
     }
 
+    const allowReferralBypassInRpc = isAdmin || userRefCount >= requiredReferrals;
     const { data: result, error } = await supabase.rpc('request_withdrawal', {
       p_user_id: userRow.id,
       p_method: method,
       p_amount_bdt: normalizedAmount,
       p_account_number: cleanAccount,
       p_receive_label: receiveLabel,
+      p_bypass_referral: allowReferralBypassInRpc,
     });
 
-    const allowReferralBypassInRpc = isAdmin || userRefCount >= requiredReferrals;
+    if (error) {
+      console.error('request_withdrawal RPC error (using direct atomic fallback):', error);
+    }
+
     const referralBlockedInRpc =
       allowReferralBypassInRpc &&
       result &&
@@ -2119,29 +2124,63 @@ export async function createWithdrawalForUser(
       typeof result.error === 'string' &&
       /referral/i.test(result.error);
 
-    if (referralBlockedInRpc) {
-      const currentBal = Number(userRow.balance_bdt ?? 0);
-      if (currentBal < normalizedAmount) {
-        return { ok: false, error: 'Insufficient balance.' };
-      }
-      const nextBal = Number((currentBal - normalizedAmount).toFixed(2));
-      const nextWithdrawn = Number(
-        (Number(userRow.total_withdrawn_bdt ?? 0) + normalizedAmount).toFixed(2),
-      );
-      const { data: debited, error: debitErr } = await supabase
-        .from('users')
-        .update({
-          balance_bdt: nextBal,
-          total_withdrawn_bdt: nextWithdrawn,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', userRow.id)
-        .gte('balance_bdt', normalizedAmount)
-        .select('id')
-        .maybeSingle();
+    if (error || referralBlockedInRpc) {
+      let freshUser: { balance_bdt: number | string; total_withdrawn_bdt: number | string } | null = {
+        balance_bdt: userRow.balance_bdt,
+        total_withdrawn_bdt: userRow.total_withdrawn_bdt,
+      };
+      let debited = false;
+      let debitedFromBal = 0;
+      let debitedFromWithdrawn = 0;
 
-      if (debitErr || !debited) {
-        return { ok: false, error: 'Insufficient balance.' };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+          const { data: reloaded } = await supabase
+            .from('users')
+            .select('balance_bdt, total_withdrawn_bdt')
+            .eq('id', userRow.id)
+            .maybeSingle();
+          freshUser = reloaded;
+        }
+        if (!freshUser) {
+          return { ok: false, error: 'User not found.' };
+        }
+
+        const currentBal = Number(freshUser.balance_bdt ?? 0);
+        const currentWithdrawn = Number(freshUser.total_withdrawn_bdt ?? 0);
+        if (currentBal < normalizedAmount) {
+          return { ok: false, error: 'Insufficient balance.' };
+        }
+
+        const nextBal = Number((currentBal - normalizedAmount).toFixed(2));
+        const nextWithdrawn = Number((currentWithdrawn + normalizedAmount).toFixed(2));
+        const { data: updated, error: debitErr } = await supabase
+          .from('users')
+          .update({
+            balance_bdt: nextBal,
+            total_withdrawn_bdt: nextWithdrawn,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', userRow.id)
+          .eq('balance_bdt', freshUser.balance_bdt)
+          .gte('balance_bdt', normalizedAmount)
+          .select('id')
+          .maybeSingle();
+
+        if (debitErr) {
+          console.error('Withdrawal direct debit error:', debitErr);
+          return { ok: false, error: 'Could not process withdrawal. Please try again.' };
+        }
+        if (updated) {
+          debited = true;
+          debitedFromBal = currentBal;
+          debitedFromWithdrawn = currentWithdrawn;
+          break;
+        }
+      }
+
+      if (!debited) {
+        return { ok: false, error: 'Please try again in a moment.' };
       }
 
       const { error: insertErr } = await supabase.from('withdrawals').insert({
@@ -2153,9 +2192,18 @@ export async function createWithdrawalForUser(
         status: 'pending',
       });
       if (insertErr) {
+        console.error('Withdrawal direct insert error (refunding balance):', insertErr);
+        await supabase
+          .from('users')
+          .update({
+            balance_bdt: Number(debitedFromBal.toFixed(2)),
+            total_withdrawn_bdt: Number(debitedFromWithdrawn.toFixed(2)),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', userRow.id);
         return { ok: false, error: 'Could not process withdrawal.' };
       }
-    } else if (error || !result?.ok) {
+    } else if (!result?.ok) {
       return { ok: false, error: result?.error || 'Could not process withdrawal.' };
     }
 
