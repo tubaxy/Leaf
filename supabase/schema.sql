@@ -143,7 +143,7 @@ begin
     and task_id = p_task_id
     and completed_date = current_date;
 
-  if v_done_today >= v_task.daily_limit then
+  if v_task.category <> 'adsgram' and v_task.daily_limit > 0 and v_done_today >= v_task.daily_limit then
     return jsonb_build_object('ok', false, 'error', 'Daily limit reached for this task.');
   end if;
 
@@ -287,10 +287,10 @@ where id in ('adsgram-reward-2', 'join-official-channel', 'join-community-group'
 
 insert into public.tasks (id, title, title_bn, description, category, reward_bdt, daily_limit, cooldown_seconds, action_url, adsgram_block_id, sort_order)
 values
-  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 100, 15, null, '66932', 1),
-  ('ad-view-special', 'Ad View Special', 'Ad View Special', 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।', 'social', 2.00, 4, 25200, 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2', null, 2),
+  ('adsgram-reward-1', 'Watch Reward Video', 'ভিডিও অ্যাড দেখুন', 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.', 'adsgram', 1.00, 999999, 15, null, '66932', 1),
+  ('ad-view-special', 'Ad View Special', 'Ad View Special', 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।', 'social', 2.00, 999999, 25200, 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2', null, 2),
   ('daily-leaf-checkin', 'Daily Leaf Check-in', 'দৈনিক পাতা চেক-ইন', 'Open Leaf | তরু every day to collect your fresh leaf reward.', 'daily', 3.00, 1, 0, null, null, 3),
-  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 0.90, 10, 10, null, 'task-66933', 4)
+  ('sponsored-task-1', 'Sponsored Partner Task', 'স্পনসরড চ্যানেল টাস্ক', 'Complete a partner channel or app task inside Telegram to earn Taka.', 'adsgram', 0.90, 999999, 10, null, 'task-66933', 4)
 on conflict (id) do update set
   title = excluded.title,
   title_bn = excluded.title_bn,

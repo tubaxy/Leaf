@@ -194,7 +194,7 @@ export default function App() {
 
   const handleStartTask = useCallback(
     async (task: TaskItem) => {
-      if (task.completedToday >= task.dailyLimit) return;
+      if (task.category !== 'adsgram' && task.completedToday >= task.dailyLimit) return;
       triggerHaptic('light');
 
       if (task.category === 'adsgram') {
@@ -266,7 +266,7 @@ export default function App() {
       description: '',
       category: 'adsgram' as const,
       rewardBdt: 0.9,
-      dailyLimit: 10,
+      dailyLimit: 999999,
       completedToday: 0,
       cooldownSeconds: 10,
       actionUrl: null,

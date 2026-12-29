@@ -94,8 +94,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       !(t.adsgramBlockId || '').trim().toLowerCase().startsWith('task-') &&
       (!t.adsgramBlockId || isValidAdsgramVideoBlockId(t.adsgramBlockId)),
   );
-  const primaryAdTask = videoAdTasks.find((t) => t.completedToday < t.dailyLimit) || null;
-  const allVideoAdsDoneToday = videoAdTasks.length > 0 && !primaryAdTask;
+  const primaryAdTask = videoAdTasks[0] || null;
   const primaryBlockTarget = primaryAdTask?.adsgramBlockId || adsgramBlockId;
 
   useEffect(() => {
@@ -369,12 +368,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   if (primaryAdTask) {
                     onStartTask(primaryAdTask);
                   } else {
-                    if (allVideoAdsDoneToday) {
-                      onNotify?.(
-                        'success',
-                        'আজকের সব ভিডিও অ্যাড দেখা শেষ! Tasks থেকে বাকি টাস্ক দেখুন।',
-                      );
-                    }
                     onNavigate('tasks');
                   }
                 }}

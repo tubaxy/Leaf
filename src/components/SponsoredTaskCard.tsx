@@ -100,40 +100,65 @@ function installAdsgramFetchObserver() {
   fetchObserverInstalled = true;
   hydrateCompletedSignatures();
 
-  const origFetch = window.fetch.bind(window);
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const response = await origFetch(input, init);
-    try {
-      const reqUrl =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      if (reqUrl && reqUrl.includes('api.adsgram.ai/adv')) {
-        const parsedUrl = new URL(reqUrl);
-        const blockParam = parsedUrl.searchParams.get('blockId') || '';
-        const normalizedBlock = normalizeTaskKey(blockParam);
-        if (normalizedBlock && response.ok) {
-          void response
-            .clone()
-            .json()
-            .then((data) => {
-              const sig = extractTaskSignatureFromAdvJson(data);
-              if (sig) {
-                latestTaskSignatureByBlock.set(normalizedBlock, sig);
-              }
-            })
-            .catch(() => {
-              // Ignore non-JSON bodies
-            });
+  try {
+    const currentFetch = window.fetch;
+    if (typeof currentFetch !== 'function') return;
+
+    const origFetch = currentFetch.bind(window);
+    const wrappedFetch = async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const response = await origFetch(input, init);
+      try {
+        const reqUrl =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (reqUrl && reqUrl.includes('api.adsgram.ai/adv')) {
+          const parsedUrl = new URL(reqUrl);
+          const blockParam = parsedUrl.searchParams.get('blockId') || '';
+          const normalizedBlock = normalizeTaskKey(blockParam);
+          if (normalizedBlock && response.ok) {
+            void response
+              .clone()
+              .json()
+              .then((data) => {
+                const sig = extractTaskSignatureFromAdvJson(data);
+                if (sig) {
+                  latestTaskSignatureByBlock.set(normalizedBlock, sig);
+                }
+              })
+              .catch(() => {
+                // Ignore non-JSON bodies
+              });
+          }
         }
+      } catch {
+        // Never interfere with network requests
       }
-    } catch {
-      // Never interfere with network requests
+      return response;
+    };
+
+    const desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (!desc || desc.writable) {
+      Object.defineProperty(window, 'fetch', {
+        value: wrappedFetch,
+        writable: true,
+        configurable: true,
+      });
+    } else if (desc.configurable) {
+      Object.defineProperty(window, 'fetch', {
+        value: wrappedFetch,
+        writable: true,
+        configurable: true,
+      });
     }
-    return response;
-  };
+  } catch {
+    // Ignore if environment enforces non-configurable read-only window.fetch
+  }
 }
 
 if (typeof window !== 'undefined') {

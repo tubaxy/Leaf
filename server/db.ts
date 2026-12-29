@@ -1049,7 +1049,7 @@ const SEED_TASKS: LocalDbTask[] = [
     description: 'Watch the full sponsored video without closing early to earn ৳1.00 per ad.',
     category: 'adsgram',
     rewardBdt: 1.0,
-    dailyLimit: 100,
+    dailyLimit: 999999,
     cooldownSeconds: 15,
     actionUrl: null,
     adsgramBlockId: normalizeVideoBlockId(
@@ -1066,7 +1066,7 @@ const SEED_TASKS: LocalDbTask[] = [
     description: 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।',
     category: 'social',
     rewardBdt: 2.0,
-    dailyLimit: 4,
+    dailyLimit: 999999,
     cooldownSeconds: 7 * 60 * 60,
     actionUrl: 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2',
     adsgramBlockId: null,
@@ -1094,7 +1094,7 @@ const SEED_TASKS: LocalDbTask[] = [
     description: 'Join or open a partner task inside Telegram to earn Taka automatically.',
     category: 'adsgram',
     rewardBdt: 0.9,
-    dailyLimit: 10,
+    dailyLimit: 999999,
     cooldownSeconds: 10,
     actionUrl: null,
     adsgramBlockId: normalizeTaskBlockId(process.env.ADSGRAM_TASK_BLOCK_ID, 'task-66933'),
@@ -1184,7 +1184,7 @@ function loadLocalDb(): LocalDbSchema {
             titleBn: seed.titleBn,
             description: seed.description,
             rewardBdt: seed.rewardBdt,
-            dailyLimit: 100,
+            dailyLimit: seed.dailyLimit,
             adsgramBlockId: normalizeVideoBlockId(t.adsgramBlockId, seed.adsgramBlockId || '66932'),
           };
         }
@@ -1203,6 +1203,7 @@ function loadLocalDb(): LocalDbSchema {
           return {
             ...t,
             rewardBdt: seed.rewardBdt,
+            dailyLimit: seed.dailyLimit,
             adsgramBlockId: normalizeTaskBlockId(
               t.adsgramBlockId,
               seed.adsgramBlockId || 'task-66933',
@@ -1490,6 +1491,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       const existing = effectiveTaskRows.find((t) => String(t.id) === seed.id);
       if (!existing) return true;
       if (Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001) return true;
+      if (Number(existing.daily_limit) !== seed.dailyLimit) return true;
       if (String(existing.description || '') !== seed.description) return true;
       if (
         seed.id === 'adsgram-reward-1' &&
@@ -1579,7 +1581,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         description: String(t.description),
         category: t.category as TaskCategory,
         rewardBdt: Number(t.reward_bdt),
-        dailyLimit: Number(t.daily_limit),
+        dailyLimit: t.category === 'adsgram' ? 999999 : Number(t.daily_limit),
         completedToday: counts.get(id) || 0,
         cooldownSeconds,
         nextAvailableAt,
@@ -1764,7 +1766,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         description: t.description,
         category: t.category,
         rewardBdt: t.rewardBdt,
-        dailyLimit: t.dailyLimit,
+        dailyLimit: t.category === 'adsgram' ? 999999 : t.dailyLimit,
         completedToday: counts.get(t.id) || 0,
         cooldownSeconds: t.cooldownSeconds,
         nextAvailableAt,
@@ -1949,7 +1951,7 @@ export async function completeTaskForUser(
   const doneToday = db.completions.filter(
     (c) => c.userId === user.id && c.taskId === taskId && c.completedDate === today,
   ).length;
-  if (doneToday >= task.dailyLimit) {
+  if (task.category !== 'adsgram' && task.dailyLimit > 0 && doneToday >= task.dailyLimit) {
     return { ok: false, error: 'Daily limit reached for this task.' };
   }
 
