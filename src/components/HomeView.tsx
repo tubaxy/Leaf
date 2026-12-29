@@ -162,6 +162,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }, 120_000);
 
+    const retry210 = window.setTimeout(() => {
+      if (!disposed && !window.Adsgram) {
+        void reloadAdsgramSdkScript(true).then((loaded) => {
+          if (!disposed && (loaded || window.Adsgram)) {
+            warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+            setAdSdkReady(true);
+          }
+        });
+      }
+    }, 210_000);
+
     // 5-minute timeout -> show popup telling user to exit & reopen app
     const timeout = window.setTimeout(() => {
       if (!disposed && !window.Adsgram) {
@@ -177,6 +188,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.clearTimeout(retry15);
       window.clearTimeout(retry45);
       window.clearTimeout(retry120);
+      window.clearTimeout(retry210);
       window.clearTimeout(timeout);
     };
   }, [adGuardBlocked, adRetryNonce, adsgramBlockId2, insideTelegram, onAdLoadTimeout, primaryBlockTarget]);

@@ -14,10 +14,137 @@ interface SponsoredTaskCardProps {
 
 type LoadStatus = 'loading' | 'ready' | 'dns_blocked';
 
+const SESSION_COMPLETED_KEY = 'leaf_completed_adsgram_tasks_v1';
+const completedTaskSignatures = new Set<string>();
+const latestTaskSignatureByBlock = new Map<string, string>();
+let fetchObserverInstalled = false;
+
+function hydrateCompletedSignatures() {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_COMPLETED_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item) completedTaskSignatures.add(item);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function persistCompletedSignature(sig: string) {
+  if (!sig) return;
+  completedTaskSignatures.add(sig);
+  if (typeof window === 'undefined') return;
+  try {
+    const arr = Array.from(completedTaskSignatures).slice(-50);
+    window.sessionStorage.setItem(SESSION_COMPLETED_KEY, JSON.stringify(arr));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normalizeTaskKey(blockId: string): string {
+  return blockId.trim().toLowerCase().replace(/^task-/, '');
+}
+
+function getLatestSignatureForBlock(blockId: string): string {
+  const num = normalizeTaskKey(blockId);
+  return (
+    latestTaskSignatureByBlock.get(num) ||
+    latestTaskSignatureByBlock.get(blockId.trim().toLowerCase()) ||
+    ''
+  );
+}
+
+function extractTaskSignatureFromAdvJson(json: unknown): string {
+  if (!json || typeof json !== 'object') return '';
+  const banners = (json as { banners?: unknown[] }).banners;
+  if (!Array.isArray(banners) || banners.length === 0) return '';
+  const first = banners[0] as {
+    campaignId?: number | string;
+    bannerType?: string;
+    banner?: {
+      bannerAssets?:
+        | Array<{ name?: string; value?: string }>
+        | Record<string, { name?: string; value?: string }>;
+    };
+  };
+  if (!first || typeof first !== 'object') return '';
+  if (first.bannerType && first.bannerType !== 'RewardTask' && first.bannerType !== 'AdsgramInline') {
+    return '';
+  }
+
+  let title = '';
+  let url = '';
+  const assets = first.banner?.bannerAssets;
+  if (assets && typeof assets === 'object') {
+    const list = Array.isArray(assets) ? assets : Object.values(assets);
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.name === 'title' && typeof entry.value === 'string') title = entry.value.trim();
+      if (entry.name === 'url' && typeof entry.value === 'string') url = entry.value.trim();
+    }
+  }
+
+  const cid = first.campaignId != null ? String(first.campaignId).trim() : '';
+  if (!cid && !title && !url) return '';
+  return `${cid}::${title}::${url}`;
+}
+
+function installAdsgramFetchObserver() {
+  if (typeof window === 'undefined' || fetchObserverInstalled) return;
+  fetchObserverInstalled = true;
+  hydrateCompletedSignatures();
+
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await origFetch(input, init);
+    try {
+      const reqUrl =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (reqUrl && reqUrl.includes('api.adsgram.ai/adv')) {
+        const parsedUrl = new URL(reqUrl);
+        const blockParam = parsedUrl.searchParams.get('blockId') || '';
+        const normalizedBlock = normalizeTaskKey(blockParam);
+        if (normalizedBlock && response.ok) {
+          void response
+            .clone()
+            .json()
+            .then((data) => {
+              const sig = extractTaskSignatureFromAdvJson(data);
+              if (sig) {
+                latestTaskSignatureByBlock.set(normalizedBlock, sig);
+              }
+            })
+            .catch(() => {
+              // Ignore non-JSON bodies
+            });
+        }
+      }
+    } catch {
+      // Never interfere with network requests
+    }
+    return response;
+  };
+}
+
+if (typeof window !== 'undefined') {
+  installAdsgramFetchObserver();
+}
+
 /**
  * Renders the native `<adsgram-task>` web component (blockId format: `task-XXXX`)
- * with fast readiness detection, clean loading state whenever no task is ready,
- * and stable event listeners via ref so parent re-renders never reset loading state.
+ * with clean loading until an uncompleted actionable task is ready, hides the
+ * completed task immediately on reward, and auto-fetches the next genuinely new
+ * task without requiring a page refresh.
  */
 export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   blockId,
@@ -31,6 +158,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   const goSlotRef = useRef<HTMLDivElement | null>(null);
   const claimSlotRef = useRef<HTMLDivElement | null>(null);
   const doneSlotRef = useRef<HTMLDivElement | null>(null);
+  const activeSignatureRef = useRef<string>('');
   const onRewardRef = useRef(onReward);
   onRewardRef.current = onReward;
   const onAdGuardDetectedRef = useRef(onAdGuardDetected);
@@ -66,6 +194,8 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     if (!el || !isValidBlock || !isTelegram) return;
 
     let disposed = false;
+    let rewardLockedUntil = 0;
+    let nextPollTimeoutId: number | null = null;
     setStatus('loading');
     setWaitingNextTask(false);
 
@@ -92,39 +222,84 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       return claimH > 10 && doneH <= 2;
     };
 
+    const isUncompletedTask = () => {
+      const sig = getLatestSignatureForBlock(cleanBlockId);
+      if (!sig) return true;
+      return !completedTaskSignatures.has(sig);
+    };
+
     const isActionableTaskVisible = () =>
-      hasRenderedContent() && (isGoSlotActive() || isClaimSlotActive());
+      hasRenderedContent() &&
+      (isGoSlotActive() || isClaimSlotActive()) &&
+      isUncompletedTask();
+
+    const clearNextPoll = () => {
+      if (nextPollTimeoutId !== null) {
+        window.clearTimeout(nextPollTimeoutId);
+        nextPollTimeoutId = null;
+      }
+    };
+
+    const scheduleBackgroundRecheck = (delayMs: number) => {
+      clearNextPoll();
+      nextPollTimeoutId = window.setTimeout(() => {
+        if (disposed) return;
+        // Only remount while still hidden in loading so we check smoothly for a new task without refresh
+        if (!isActionableTaskVisible()) {
+          waitingNextTaskRef.current = false;
+          setWaitingNextTask(false);
+          setAttempt((prev) => prev + 1);
+        }
+      }, delayMs);
+    };
 
     const handleReward = () => {
       onRewardRef.current();
       if (disposed) return;
-      // Hide completed task and keep showing loading while Adsgram fetches the next task
+
+      // Mark the just-completed task as completed so it can never be shown again
+      const sig = activeSignatureRef.current || getLatestSignatureForBlock(cleanBlockId);
+      if (sig) persistCompletedSignature(sig);
+      activeSignatureRef.current = '';
+
+      rewardLockedUntil = Date.now() + 4000;
       setFreshTaskBanner(false);
       setWaitingNextTask(true);
       waitingNextTaskRef.current = true;
       setStatus('loading');
+
+      // Adsgram refetches internally at 30s; if no new task appears by 35s, recheck cleanly
+      scheduleBackgroundRecheck(35_000);
     };
 
     const handleEmpty = () => {
       if (disposed) return;
-      // Never show "no task found" — stay in loading unless AdGuard DNS is detected
       setStatus('loading');
       void checkAdGuardDnsBlock().then((res) => {
-        if (!disposed && res.blocked) {
+        if (disposed) return;
+        if (res.blocked) {
+          clearNextPoll();
           waitingNextTaskRef.current = false;
           setWaitingNextTask(false);
           setStatus('dns_blocked');
           onAdGuardDetectedRef.current?.();
+        } else {
+          // Stay in loading and re-check smoothly for a new task without page refresh
+          scheduleBackgroundRecheck(35_000);
         }
       });
     };
 
     const markReadyIfActive = () => {
       if (disposed) return;
+      if (Date.now() < rewardLockedUntil) return;
+
       if (waitingNextTaskRef.current) {
-        if (isGoSlotActive()) {
+        if (isGoSlotActive() && isUncompletedTask()) {
+          clearNextPoll();
           waitingNextTaskRef.current = false;
           setWaitingNextTask(false);
+          activeSignatureRef.current = getLatestSignatureForBlock(cleanBlockId);
           setStatus('ready');
           setFreshTaskBanner(true);
           window.setTimeout(() => {
@@ -133,7 +308,10 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
         }
         return;
       }
+
       if (isActionableTaskVisible()) {
+        clearNextPoll();
+        activeSignatureRef.current = getLatestSignatureForBlock(cleanBlockId);
         setStatus('ready');
       }
     };
@@ -163,12 +341,13 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       if (!disposed) markReadyIfActive();
     }, 250);
 
-    // After 5 minutes on initial load, check DNS or prompt exit/reopen while still showing loading
+    // If after 5 minutes on initial attempt still no task loaded, verify DNS or trigger 5-min modal
     const timeout = window.setTimeout(() => {
       if (!disposed && !waitingNextTaskRef.current && !isActionableTaskVisible()) {
         void checkAdGuardDnsBlock().then((res) => {
           if (disposed) return;
           if (res.blocked) {
+            clearNextPoll();
             setStatus('dns_blocked');
             onAdGuardDetectedRef.current?.();
           } else if (attempt === 0) {
@@ -180,6 +359,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
     return () => {
       disposed = true;
+      clearNextPoll();
       el.removeEventListener('reward', handleReward);
       el.removeEventListener('onBannerNotFound', handleEmpty);
       el.removeEventListener('onError', handleEmpty);
@@ -262,7 +442,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
             </div>
           )}
 
-          {/* Keep full width layout during load/next-check so custom element measures and swaps without remounting */}
+          {/* Keep full width layout during load/next-check so custom element measures and swaps smoothly */}
           <div
             className={
               hideNativeTask
