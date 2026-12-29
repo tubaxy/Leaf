@@ -1062,15 +1062,43 @@ const SEED_TASKS: LocalDbTask[] = [
   {
     id: 'ad-view-special',
     title: 'Ad View Special',
-    titleBn: 'Ad View Special',
+    titleBn: 'Ad View Task 1',
     description: 'লিংক ভিজিট করে সহজেই ৳২.০০ বোনাস জিতে নিন।',
     category: 'social',
     rewardBdt: 2.0,
     dailyLimit: 999999,
-    cooldownSeconds: 7 * 60 * 60,
+    cooldownSeconds: 5 * 60 * 60,
     actionUrl: 'https://asiafilm.org/4/5e41374af5e20288afad65cea8753ac2',
     adsgramBlockId: null,
     sortOrder: 2,
+    isActive: true,
+  },
+  {
+    id: 'ad-view-special-2',
+    title: 'Ad View Task 2',
+    titleBn: 'Ad View Task 2',
+    description: 'লিংক ভিজিট করে সহজেই ৳১.০০ বোনাস জিতে নিন।',
+    category: 'social',
+    rewardBdt: 1.0,
+    dailyLimit: 999999,
+    cooldownSeconds: 5 * 60 * 60,
+    actionUrl: 'https://uplcm.com/4/9508141',
+    adsgramBlockId: null,
+    sortOrder: 3,
+    isActive: true,
+  },
+  {
+    id: 'channel-join-onetime',
+    title: 'Join Official Channel',
+    titleBn: 'অফিসিয়াল চ্যানেল জয়েন',
+    description: 'অফিসিয়াল টেলিগ্রাম চ্যানেলে জয়েন করে একবারেই ৳২.০০ বোনাস নিন।',
+    category: 'telegram',
+    rewardBdt: 2.0,
+    dailyLimit: 1,
+    cooldownSeconds: 0,
+    actionUrl: null,
+    adsgramBlockId: null,
+    sortOrder: 4,
     isActive: true,
   },
   {
@@ -1084,7 +1112,7 @@ const SEED_TASKS: LocalDbTask[] = [
     cooldownSeconds: 0,
     actionUrl: null,
     adsgramBlockId: null,
-    sortOrder: 3,
+    sortOrder: 5,
     isActive: true,
   },
   {
@@ -1098,7 +1126,7 @@ const SEED_TASKS: LocalDbTask[] = [
     cooldownSeconds: 10,
     actionUrl: null,
     adsgramBlockId: normalizeTaskBlockId(process.env.ADSGRAM_TASK_BLOCK_ID, 'task-66933'),
-    sortOrder: 4,
+    sortOrder: 6,
     isActive: true,
   },
 ];
@@ -1188,7 +1216,12 @@ function loadLocalDb(): LocalDbSchema {
             adsgramBlockId: normalizeVideoBlockId(t.adsgramBlockId, seed.adsgramBlockId || '66932'),
           };
         }
-        if (t.id === 'ad-view-special' && seed) {
+        if (
+          (t.id === 'ad-view-special' ||
+            t.id === 'ad-view-special-2' ||
+            t.id === 'channel-join-onetime') &&
+          seed
+        ) {
           return {
             ...seed,
           };
@@ -1197,6 +1230,7 @@ function loadLocalDb(): LocalDbSchema {
           return {
             ...t,
             rewardBdt: seed.rewardBdt,
+            sortOrder: seed.sortOrder,
           };
         }
         if (t.id === 'sponsored-task-1' && seed) {
@@ -1204,6 +1238,7 @@ function loadLocalDb(): LocalDbSchema {
             ...t,
             rewardBdt: seed.rewardBdt,
             dailyLimit: seed.dailyLimit,
+            sortOrder: seed.sortOrder,
             adsgramBlockId: normalizeTaskBlockId(
               t.adsgramBlockId,
               seed.adsgramBlockId || 'task-66933',
@@ -1492,6 +1527,9 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       if (!existing) return true;
       if (Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001) return true;
       if (Number(existing.daily_limit) !== seed.dailyLimit) return true;
+      if (Number(existing.cooldown_seconds) !== seed.cooldownSeconds) return true;
+      if (String(existing.action_url || '') !== String(seed.actionUrl || '')) return true;
+      if (Number(existing.sort_order) !== seed.sortOrder) return true;
       if (String(existing.description || '') !== seed.description) return true;
       if (
         seed.id === 'adsgram-reward-1' &&
@@ -1565,6 +1603,21 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       }
     }
 
+    const oneTimeTaskIds = effectiveTaskRows
+      .filter((t) => t.category === 'telegram')
+      .map((t) => String(t.id));
+    const oneTimeCompletedSet = new Set<string>();
+    if (oneTimeTaskIds.length > 0) {
+      const { data: oneTimeRows } = await supabase
+        .from('task_completions')
+        .select('task_id')
+        .eq('user_id', user.id)
+        .in('task_id', oneTimeTaskIds);
+      for (const row of oneTimeRows || []) {
+        oneTimeCompletedSet.add(String(row.task_id));
+      }
+    }
+
     const nowMs = Date.now();
     const tasks: TaskItem[] = effectiveTaskRows.map((t) => {
       const id = String(t.id);
@@ -1573,6 +1626,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       const nextMs =
         cooldownSeconds >= 60 && lastMs !== undefined ? lastMs + cooldownSeconds * 1000 : 0;
       const nextAvailableAt = nextMs > nowMs ? new Date(nextMs).toISOString() : null;
+      const isOneTimeDone = t.category === 'telegram' && oneTimeCompletedSet.has(id);
 
       return {
         id,
@@ -1582,7 +1636,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         category: t.category as TaskCategory,
         rewardBdt: Number(t.reward_bdt),
         dailyLimit: t.category === 'adsgram' ? 999999 : Number(t.daily_limit),
-        completedToday: counts.get(id) || 0,
+        completedToday: isOneTimeDone ? Math.max(1, counts.get(id) || 0) : counts.get(id) || 0,
         cooldownSeconds,
         nextAvailableAt,
         actionUrl: t.action_url ? String(t.action_url) : null,
@@ -1759,6 +1813,10 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           : 0;
       const nextAvailableAt = nextMs > nowMs ? new Date(nextMs).toISOString() : null;
 
+      const isOneTimeDone =
+        t.category === 'telegram' &&
+        db.completions.some((c) => c.userId === user.id && c.taskId === t.id);
+
       return {
         id: t.id,
         title: t.title,
@@ -1767,7 +1825,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         category: t.category,
         rewardBdt: t.rewardBdt,
         dailyLimit: t.category === 'adsgram' ? 999999 : t.dailyLimit,
-        completedToday: counts.get(t.id) || 0,
+        completedToday: isOneTimeDone ? Math.max(1, counts.get(t.id) || 0) : counts.get(t.id) || 0,
         cooldownSeconds: t.cooldownSeconds,
         nextAvailableAt,
         actionUrl: t.actionUrl,
@@ -1878,9 +1936,21 @@ export async function completeTaskForUser(
 
     const { data: taskRow } = await supabase
       .from('tasks')
-      .select('cooldown_seconds')
+      .select('cooldown_seconds, category')
       .eq('id', taskId)
       .maybeSingle();
+    if (taskRow?.category === 'telegram') {
+      const { data: existingOneTime } = await supabase
+        .from('task_completions')
+        .select('id')
+        .eq('user_id', userRow.id)
+        .eq('task_id', taskId)
+        .limit(1)
+        .maybeSingle();
+      if (existingOneTime) {
+        return { ok: false, error: 'এই ওয়ান-টাইম টাস্কটি ইতোমধ্যে সম্পন্ন হয়েছে।' };
+      }
+    }
     const cooldownSeconds = Number(taskRow?.cooldown_seconds || 0);
     if (cooldownSeconds >= 60) {
       const { data: latestRow } = await supabase
@@ -1893,7 +1963,8 @@ export async function completeTaskForUser(
         .maybeSingle();
       const lastMs = latestRow?.created_at ? Date.parse(String(latestRow.created_at)) : 0;
       if (Number.isFinite(lastMs) && lastMs > 0 && Date.now() - lastMs < cooldownSeconds * 1000) {
-        return { ok: false, error: 'এই টাস্কটি ৭ ঘণ্টা পর আবার পাওয়া যাবে।' };
+        const hours = Math.max(1, Math.round(cooldownSeconds / 3600));
+        return { ok: false, error: `এই টাস্কটি ${hours} ঘণ্টা পর আবার পাওয়া যাবে।` };
       }
     }
 
@@ -1934,6 +2005,13 @@ export async function completeTaskForUser(
   const task = db.tasks.find((t) => t.id === taskId && t.isActive);
   if (!task) return { ok: false, error: 'Task not found.' };
 
+  if (
+    task.category === 'telegram' &&
+    db.completions.some((c) => c.userId === user.id && c.taskId === taskId)
+  ) {
+    return { ok: false, error: 'এই ওয়ান-টাইম টাস্কটি ইতোমধ্যে সম্পন্ন হয়েছে।' };
+  }
+
   if (task.cooldownSeconds >= 60) {
     let latestMs = 0;
     for (const c of db.completions) {
@@ -1943,7 +2021,8 @@ export async function completeTaskForUser(
       }
     }
     if (latestMs > 0 && Date.now() - latestMs < task.cooldownSeconds * 1000) {
-      return { ok: false, error: 'এই টাস্কটি ৭ ঘণ্টা পর আবার পাওয়া যাবে।' };
+      const hours = Math.max(1, Math.round(task.cooldownSeconds / 3600));
+      return { ok: false, error: `এই টাস্কটি ${hours} ঘণ্টা পর আবার পাওয়া যাবে।` };
     }
   }
 

@@ -1,9 +1,25 @@
-import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from './adguard.ts';
+import {
+  checkAdGuardDnsBlock,
+  reloadAdsgramSdkScript,
+  reloadMonetagSdkScript,
+} from './adguard.ts';
+
+interface TelegramCloudStorage {
+  setItem?: (key: string, value: string, cb?: (err: unknown, ok?: boolean) => void) => void;
+  getItem?: (key: string, cb?: (err: unknown, val?: string) => void) => void;
+  getItems?: (keys: string[], cb?: (err: unknown, vals?: Record<string, string>) => void) => void;
+  removeItem?: (key: string, cb?: (err: unknown, ok?: boolean) => void) => void;
+  removeItems?: (keys: string[], cb?: (err: unknown, ok?: boolean) => void) => void;
+  getKeys?: (cb?: (err: unknown, keys?: string[]) => void) => void;
+}
 
 interface TelegramWebAppInstance {
   ready: () => void;
   expand: () => void;
   close?: () => void;
+  version?: string;
+  isVersionAtLeast?: (version: string) => boolean;
+  CloudStorage?: TelegramCloudStorage;
   initData?: string;
   initDataUnsafe?: {
     start_param?: string;
@@ -40,6 +56,7 @@ declare global {
   interface Window {
     Telegram?: { WebApp?: TelegramWebAppInstance };
     Adsgram?: { init: (opts: { blockId: string; debug?: boolean }) => AdsgramController };
+    show_12596147?: () => Promise<unknown>;
   }
 }
 
@@ -51,6 +68,67 @@ export function initTelegramWebApp() {
     tg.expand();
     tg.setHeaderColor?.('#F4F9F3');
     tg.setBackgroundColor?.('#F4F9F3');
+
+    if (tg.CloudStorage && tg.isVersionAtLeast && !tg.isVersionAtLeast('6.9')) {
+      const prefix = 'tg_cs_fallback_';
+      const cs = tg.CloudStorage;
+      cs.getItem = (key, cb) => {
+        try {
+          cb?.(null, window.localStorage.getItem(prefix + key) || '');
+        } catch {
+          cb?.(null, '');
+        }
+      };
+      cs.getItems = (keys, cb) => {
+        const out: Record<string, string> = {};
+        for (const k of keys || []) {
+          try {
+            out[k] = window.localStorage.getItem(prefix + k) || '';
+          } catch {
+            out[k] = '';
+          }
+        }
+        cb?.(null, out);
+      };
+      cs.setItem = (key, value, cb) => {
+        try {
+          window.localStorage.setItem(prefix + key, String(value ?? ''));
+          cb?.(null, true);
+        } catch {
+          cb?.(null, false);
+        }
+      };
+      cs.removeItem = (key, cb) => {
+        try {
+          window.localStorage.removeItem(prefix + key);
+          cb?.(null, true);
+        } catch {
+          cb?.(null, false);
+        }
+      };
+      cs.removeItems = (keys, cb) => {
+        for (const k of keys || []) {
+          try {
+            window.localStorage.removeItem(prefix + k);
+          } catch {
+            // Ignore
+          }
+        }
+        cb?.(null, true);
+      };
+      cs.getKeys = (cb) => {
+        const keys: string[] = [];
+        try {
+          for (let i = 0; i < window.localStorage.length; i++) {
+            const k = window.localStorage.key(i);
+            if (k && k.startsWith(prefix)) keys.push(k.slice(prefix.length));
+          }
+        } catch {
+          // Ignore
+        }
+        cb?.(null, keys);
+      };
+    }
   } catch {
     // Ignore outside Telegram environment
   }
@@ -121,6 +199,7 @@ export function normalizeAdsgramVideoBlockId(blockId?: string | null): string {
   return '';
 }
 
+export const ADSGRAM_FALLBACK_AFTER_MS = 60_000;
 export const ADSGRAM_LOAD_TIMEOUT_MS = 300_000;
 
 export function closeOrRestartMiniApp() {
@@ -295,11 +374,42 @@ async function runSingleAdsgramAttempt(
   }
 }
 
+export async function tryShowMonetagRewardedInterstitial(): Promise<{
+  usedSdk: boolean;
+  done: boolean;
+  message?: string;
+}> {
+  if (typeof window === 'undefined') {
+    return { usedSdk: false, done: false };
+  }
+  if (typeof window.show_12596147 !== 'function') {
+    await reloadMonetagSdkScript();
+  }
+  if (typeof window.show_12596147 !== 'function') {
+    return {
+      usedSdk: false,
+      done: false,
+      message: 'এই মুহূর্তে কোনো অ্যাড লোড হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+    };
+  }
+
+  try {
+    await window.show_12596147();
+    return { usedSdk: true, done: true, message: '' };
+  } catch {
+    return {
+      usedSdk: true,
+      done: false,
+      message: 'পুরো অ্যাড দেখার পর বোনাস যোগ হবে, অনুগ্রহ করে আবার চেষ্টা করুন।',
+    };
+  }
+}
+
 /**
  * Displays a real Adsgram rewarded video/interstitial ad inside Telegram WebApp.
- * Preserves synchronous user-gesture activation when SDK is loaded, supports
- * automatic retry & backup blockId fallback, enforces a 90s timeout, and never
- * grants fake rewards when no real ad completes.
+ * Tries Adsgram for up to 1 minute (ADSGRAM_FALLBACK_AFTER_MS), and automatically
+ * falls back to Monetag Rewarded Interstitial (show_12596147) if Adsgram does not
+ * load or return an ad within 1 minute. Never grants fake rewards.
  */
 export async function tryShowAdsgramSdk(
   blockId: string,
@@ -320,20 +430,49 @@ export async function tryShowAdsgramSdk(
   const primaryId = normalizeAdsgramVideoBlockId(blockId);
   const secondaryId = normalizeAdsgramVideoBlockId(fallbackBlockId);
   const initialId = primaryId || secondaryId;
-  if (!initialId) {
-    return { usedSdk: false, done: false, reason: 'unconfigured' };
-  }
 
   const tgPresent = Boolean(window.Telegram?.WebApp?.initData);
   if (!tgPresent) {
     return { usedSdk: false, done: false, reason: 'outside_telegram' };
   }
 
-  const deadline = Date.now() + ADSGRAM_LOAD_TIMEOUT_MS;
+  const remainingCooldown = getAdsgramCooldownRemainingMs();
+  if (remainingCooldown > 0) {
+    await new Promise((resolve) => window.setTimeout(resolve, remainingCooldown));
+  }
 
+  // If Adsgram isn't configured at all, try Monetag directly if ready
+  if (!initialId) {
+    const monetagRes = await tryShowMonetagRewardedInterstitial();
+    if (monetagRes.done) {
+      lastAdCompletedAt = Date.now();
+      return { usedSdk: true, done: true, message: '' };
+    }
+    return monetagRes.usedSdk
+      ? monetagRes
+      : { usedSdk: false, done: false, reason: 'unconfigured' };
+  }
+
+  // Ensure Adsgram SDK or fall back cleanly to Monetag if Adsgram fails to load
   if (!window.Adsgram) {
     let loaded = await waitForAdsgramSdk();
     if (!loaded || !window.Adsgram) {
+      loaded = await reloadAdsgramSdkScript();
+      if (loaded && !window.Adsgram) {
+        loaded = await waitForAdsgramSdk(2000);
+      }
+    }
+
+    if (!loaded || !window.Adsgram) {
+      const monetagRes = await tryShowMonetagRewardedInterstitial();
+      if (monetagRes.done) {
+        lastAdCompletedAt = Date.now();
+        return { usedSdk: true, done: true, message: '' };
+      }
+      if (monetagRes.usedSdk) {
+        return monetagRes;
+      }
+
       const dnsCheck = await checkAdGuardDnsBlock();
       if (dnsCheck.blocked) {
         return {
@@ -343,13 +482,6 @@ export async function tryShowAdsgramSdk(
           message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
         };
       }
-      loaded = await reloadAdsgramSdkScript();
-      if (loaded && !window.Adsgram) {
-        loaded = await waitForAdsgramSdk(2000);
-      }
-    }
-
-    if (!loaded || !window.Adsgram) {
       return {
         usedSdk: true,
         done: false,
@@ -359,30 +491,19 @@ export async function tryShowAdsgramSdk(
     }
   }
 
-  const remainingCooldown = getAdsgramCooldownRemainingMs();
-  if (remainingCooldown > 0) {
-    await new Promise((resolve) => window.setTimeout(resolve, remainingCooldown));
-  }
-
-  // Attempt sequence:
-  // 1) Primary block immediately on user tap
-  // 2) Short delay + automatic retry on transient no-fill/load error
-  // 3) Distinct backup block (if configured in Admin Settings / .env)
-  const attempts: string[] = [initialId, initialId];
+  // Try Adsgram (primary -> backup -> primary retry) for up to 1 minute (60s)
+  const adsgramDeadline = Date.now() + ADSGRAM_FALLBACK_AFTER_MS;
+  const attempts: string[] = [initialId];
   if (secondaryId && secondaryId !== initialId) {
     attempts.push(secondaryId);
   }
+  attempts.push(initialId);
 
   let lastResult: SingleAttemptResult | null = null;
   for (let i = 0; i < attempts.length; i++) {
-    const remainingBudget = deadline - Date.now();
+    const remainingBudget = adsgramDeadline - Date.now();
     if (remainingBudget <= 1000) {
-      return {
-        usedSdk: true,
-        done: false,
-        reason: 'timeout',
-        message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
-      };
+      break;
     }
 
     if (i > 0) {
@@ -400,29 +521,11 @@ export async function tryShowAdsgramSdk(
     }
   }
 
-  if (lastResult?.timedOut) {
-    return {
-      usedSdk: true,
-      done: false,
-      reason: 'timeout',
-      message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
-    };
-  }
-
   if (lastResult?.skipped) {
     return {
       usedSdk: true,
       done: false,
       message: 'অ্যাড সম্পূর্ণ দেখার আগেই বন্ধ করা হয়েছে। বোনাস পেতে পুরো অ্যাড দেখুন।',
-    };
-  }
-
-  if (lastResult?.tooLongSession) {
-    return {
-      usedSdk: true,
-      done: false,
-      reason: 'too_long_session',
-      message: 'সেশন পুরনো হয়ে গেছে — অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
     };
   }
 
@@ -432,6 +535,34 @@ export async function tryShowAdsgramSdk(
       done: false,
       reason: 'rate_limit',
       message: 'খুব দ্রুত ক্লিক করা হয়েছে! ৫ সেকেন্ড পর আবার চেষ্টা করুন।',
+    };
+  }
+
+  // Adsgram didn't show within 1 minute (no-fill / error / timeout) -> show Monetag Rewarded Interstitial
+  const monetagFallback = await tryShowMonetagRewardedInterstitial();
+  if (monetagFallback.done) {
+    lastAdCompletedAt = Date.now();
+    return { usedSdk: true, done: true, message: '' };
+  }
+  if (monetagFallback.usedSdk) {
+    return monetagFallback;
+  }
+
+  if (lastResult?.timedOut) {
+    return {
+      usedSdk: true,
+      done: false,
+      reason: 'timeout',
+      message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+    };
+  }
+
+  if (lastResult?.tooLongSession) {
+    return {
+      usedSdk: true,
+      done: false,
+      reason: 'too_long_session',
+      message: 'সেশন পুরনো হয়ে গেছে — অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
     };
   }
 

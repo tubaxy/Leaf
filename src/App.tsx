@@ -244,10 +244,15 @@ export default function App() {
 
       if (task.actionUrl) {
         openExternalLink(task.actionUrl);
+      } else if (task.id === 'channel-join-onetime') {
+        const ch = (data?.settings?.channelUrl || '').trim();
+        openExternalLink(
+          ch.startsWith('https://') || ch.startsWith('http://') ? ch : 'https://t.me/leaftaru',
+        );
       }
       await finishTaskCompletion(task, 'miniapp');
     },
-    [data?.adsgramBlockId, finishTaskCompletion, showToast],
+    [data?.adsgramBlockId, data?.adsgramBlockId2, data?.settings?.channelUrl, finishTaskCompletion, showToast],
   );
 
   const handleAdModalClaim = useCallback(

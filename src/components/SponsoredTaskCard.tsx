@@ -423,7 +423,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                 নতুন টাস্ক লোড হচ্ছে...
               </p>
               <p className="mt-1 text-xs text-[#506C5B]">
-                টাস্ক পাওয়া গেলে এখানেই দেখা যাবে, অনুগ্রহ করে অপেক্ষা করুন।
+                টাস্ক লোড হতে কিছুটা সময় লাগতে পারে, অনুগ্রহ করে অপেক্ষা করুন।
               </p>
             </div>
           )}

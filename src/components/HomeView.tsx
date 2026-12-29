@@ -27,6 +27,7 @@ import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import { redeemGiftCode } from '../lib/api.ts';
 import {
+  ADSGRAM_FALLBACK_AFTER_MS,
   ADSGRAM_LOAD_TIMEOUT_MS,
   getAdsgramCooldownRemainingMs,
   isValidAdsgramVideoBlockId,
@@ -34,7 +35,7 @@ import {
   triggerHaptic,
   warmUpAdsgramController,
 } from '../lib/telegram.ts';
-import { reloadAdsgramSdkScript } from '../lib/adguard.ts';
+import { reloadAdsgramSdkScript, reloadMonetagSdkScript } from '../lib/adguard.ts';
 
 interface HomeViewProps {
   user: UserProfile;
@@ -100,6 +101,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   useEffect(() => {
     if (!insideTelegram || adGuardBlocked) return;
     let disposed = false;
+    void reloadMonetagSdkScript();
 
     if (window.Adsgram) {
       warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
@@ -150,8 +152,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }, 45_000);
 
+    const retry60 = window.setTimeout(() => {
+      if (!disposed && !window.Adsgram && typeof window.show_12596147 === 'function') {
+        setAdSdkReady(true);
+      }
+    }, ADSGRAM_FALLBACK_AFTER_MS);
+
     const retry120 = window.setTimeout(() => {
       if (!disposed && !window.Adsgram) {
+        if (typeof window.show_12596147 === 'function') {
+          setAdSdkReady(true);
+        }
         void reloadAdsgramSdkScript(true).then((loaded) => {
           if (!disposed && (loaded || window.Adsgram)) {
             warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
@@ -172,9 +183,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }, 210_000);
 
-    // 5-minute timeout -> show popup telling user to exit & reopen app
+    // 5-minute timeout -> show popup telling user to exit & reopen app if neither Adsgram nor Monetag is ready
     const timeout = window.setTimeout(() => {
-      if (!disposed && !window.Adsgram) {
+      if (!disposed && !window.Adsgram && typeof window.show_12596147 !== 'function') {
         setAdSdkTimedOut(true);
         onAdLoadTimeout?.();
       }
@@ -186,6 +197,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.clearInterval(interval);
       window.clearTimeout(retry15);
       window.clearTimeout(retry45);
+      window.clearTimeout(retry60);
       window.clearTimeout(retry120);
       window.clearTimeout(retry210);
       window.clearTimeout(timeout);

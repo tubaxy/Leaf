@@ -131,3 +131,73 @@ export async function reloadAdsgramSdkScript(forceReplace = false): Promise<bool
 
   return inFlightReload;
 }
+
+let inFlightMonetagLoad: Promise<boolean> | null = null;
+
+export async function reloadMonetagSdkScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as { show_12596147?: () => Promise<unknown> };
+  if (typeof w.show_12596147 === 'function') return true;
+  if (inFlightMonetagLoad) return inFlightMonetagLoad;
+
+  inFlightMonetagLoad = new Promise<boolean>((resolve) => {
+    const finish = () => {
+      inFlightMonetagLoad = null;
+      resolve(typeof w.show_12596147 === 'function');
+    };
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[data-sdk="show_12596147"]',
+    );
+    if (existing && existing.dataset.monetagFailed !== '1') {
+      const start = Date.now();
+      const poll = window.setInterval(() => {
+        if (typeof w.show_12596147 === 'function') {
+          window.clearInterval(poll);
+          finish();
+          return;
+        }
+        if (existing.dataset.monetagFailed === '1' || Date.now() - start > 7000) {
+          window.clearInterval(poll);
+          existing.dataset.monetagFailed = '1';
+          finish();
+        }
+      }, 150);
+      existing.addEventListener(
+        'error',
+        () => {
+          existing.dataset.monetagFailed = '1';
+        },
+        { once: true },
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://libtl.com/sdk.js';
+    script.async = true;
+    script.dataset.zone = '12596147';
+    script.dataset.sdk = 'show_12596147';
+
+    const timeout = window.setTimeout(() => {
+      if (typeof w.show_12596147 !== 'function') {
+        script.dataset.monetagFailed = '1';
+      }
+      finish();
+    }, 7000);
+
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      finish();
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      script.dataset.monetagFailed = '1';
+      finish();
+    };
+    document.head.appendChild(script);
+  });
+
+  return inFlightMonetagLoad;
+}
+
