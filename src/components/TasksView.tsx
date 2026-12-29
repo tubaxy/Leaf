@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   CalendarCheck,
-  CheckCircle2,
   ExternalLink,
   Flame,
   Globe,
@@ -151,8 +150,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
         />
       )}
 
-      {/* 2. Compact Daily Check-in Strip */}
-      {dailyTask && (
+      {/* 2. Compact Daily Check-in Strip (Hides after claiming) */}
+      {dailyTask && !dailyDone && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#F5D799] bg-gradient-to-r from-[#FFFDF5] via-[#FFF9EA] to-[#F3FBF4] px-3.5 py-2.5 shadow-xs">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white shadow-xs">
@@ -176,24 +175,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <button
             type="button"
-            disabled={dailyDone || dailyBusy}
+            disabled={dailyBusy}
             onClick={() => onStartTask(dailyTask)}
-            className={`inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-all ${
-              dailyDone
-                ? 'border border-[#D4E9D8] bg-white/90 text-[#15803D] cursor-default'
-                : 'bg-gradient-to-r from-[#F59E0B] to-[#D97706] text-white shadow-xs hover:brightness-105 active:scale-[0.97]'
-            }`}
+            className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#D97706] px-3.5 text-xs font-bold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.97] disabled:opacity-60"
           >
-            {dailyDone ? (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" />
-                সম্পন্ন
-              </>
-            ) : dailyBusy ? (
-              'Wait...'
-            ) : (
-              `Claim ৳${dailyTask.rewardBdt.toFixed(0)}`
-            )}
+            {dailyBusy ? 'Wait...' : `Claim ৳${dailyTask.rewardBdt.toFixed(0)}`}
           </button>
         </div>
       )}
@@ -257,8 +243,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </section>
       )}
 
-      {/* 4. One-Time Channel Join Task (Rate: ৳2.00) */}
-      {channelJoinTask && (
+      {/* 4. One-Time Channel Join Task (Hides after claiming) */}
+      {channelJoinTask && !channelJoinDone && (
         <section className="relative overflow-hidden rounded-[20px] border border-[#BFDBFE] bg-gradient-to-br from-[#FFFFFF] via-[#F4F9FF] to-[#EBF4FF] p-4 shadow-[0_12px_26px_-18px_rgba(2,132,199,0.28)]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
@@ -282,20 +268,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
             <button
               type="button"
-              disabled={channelJoinDone || channelJoinBusy}
+              disabled={channelJoinBusy}
               onClick={() => onStartTask(channelJoinTask)}
-              className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold transition-all ${
-                channelJoinDone
-                  ? 'border border-[#CBE6D0] bg-white text-[#15803D] cursor-default'
-                  : 'bg-gradient-to-r from-[#0284C7] to-[#0369A1] text-white shadow-xs hover:brightness-105 active:scale-[0.98]'
-              }`}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#0369A1] px-4 text-xs font-bold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
             >
-              {channelJoinDone ? (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" />
-                  সম্পন্ন হয়েছে
-                </>
-              ) : channelJoinBusy ? (
+              {channelJoinBusy ? (
                 'Claiming...'
               ) : (
                 <>

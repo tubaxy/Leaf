@@ -15,9 +15,11 @@ interface SponsoredTaskCardProps {
 type LoadStatus = 'loading' | 'ready' | 'dns_blocked';
 
 const SESSION_COMPLETED_KEY = 'leaf_completed_adsgram_tasks_v1';
+const ADV_LOADED_EVENT = 'leaf:adsgram-adv-loaded';
 const completedTaskSignatures = new Set<string>();
 const latestTaskSignatureByBlock = new Map<string, string>();
-let fetchObserverInstalled = false;
+let fetchObserverAttempted = false;
+let fetchObserverActive = false;
 
 function hydrateCompletedSignatures() {
   if (typeof window === 'undefined') return;
@@ -96,8 +98,8 @@ function extractTaskSignatureFromAdvJson(json: unknown): string {
 }
 
 function installAdsgramFetchObserver() {
-  if (typeof window === 'undefined' || fetchObserverInstalled) return;
-  fetchObserverInstalled = true;
+  if (typeof window === 'undefined' || fetchObserverAttempted) return;
+  fetchObserverAttempted = true;
   hydrateCompletedSignatures();
 
   try {
@@ -109,7 +111,7 @@ function installAdsgramFetchObserver() {
       input: RequestInfo | URL,
       init?: RequestInit,
     ): Promise<Response> => {
-      const response = await origFetch(input, init);
+      let advBlockKey = '';
       try {
         const reqUrl =
           typeof input === 'string'
@@ -119,45 +121,51 @@ function installAdsgramFetchObserver() {
               : input.url;
         if (reqUrl && reqUrl.includes('api.adsgram.ai/adv')) {
           const parsedUrl = new URL(reqUrl);
-          const blockParam = parsedUrl.searchParams.get('blockId') || '';
-          const normalizedBlock = normalizeTaskKey(blockParam);
-          if (normalizedBlock && response.ok) {
-            void response
-              .clone()
-              .json()
-              .then((data) => {
-                const sig = extractTaskSignatureFromAdvJson(data);
-                if (sig) {
-                  latestTaskSignatureByBlock.set(normalizedBlock, sig);
-                }
-              })
-              .catch(() => {
-                // Ignore non-JSON bodies
-              });
+          advBlockKey = normalizeTaskKey(parsedUrl.searchParams.get('blockId') || '');
+          if (advBlockKey) {
+            latestTaskSignatureByBlock.delete(advBlockKey);
           }
         }
       } catch {
         // Never interfere with network requests
       }
+
+      const response = await origFetch(input, init);
+      if (advBlockKey) {
+        if (!response.ok) {
+          latestTaskSignatureByBlock.delete(advBlockKey);
+        } else {
+          void response
+            .clone()
+            .json()
+            .then((data) => {
+              const sig = extractTaskSignatureFromAdvJson(data);
+              if (sig) {
+                latestTaskSignatureByBlock.set(advBlockKey, sig);
+              } else {
+                latestTaskSignatureByBlock.delete(advBlockKey);
+              }
+              window.dispatchEvent(new CustomEvent(ADV_LOADED_EVENT, { detail: advBlockKey }));
+            })
+            .catch(() => {
+              latestTaskSignatureByBlock.delete(advBlockKey);
+            });
+        }
+      }
       return response;
     };
 
     const desc = Object.getOwnPropertyDescriptor(window, 'fetch');
-    if (!desc || desc.writable) {
+    if (!desc || desc.writable || desc.configurable) {
       Object.defineProperty(window, 'fetch', {
         value: wrappedFetch,
         writable: true,
         configurable: true,
       });
-    } else if (desc.configurable) {
-      Object.defineProperty(window, 'fetch', {
-        value: wrappedFetch,
-        writable: true,
-        configurable: true,
-      });
+      fetchObserverActive = window.fetch === wrappedFetch;
     }
   } catch {
-    // Ignore if environment enforces non-configurable read-only window.fetch
+    fetchObserverActive = false;
   }
 }
 
@@ -247,14 +255,26 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       return claimH > 10 && doneH <= 2;
     };
 
+    const hasSkeletonInShadow = () => {
+      try {
+        return Boolean(el.shadowRoot?.querySelector('[class*="skeleton"]'));
+      } catch {
+        return false;
+      }
+    };
+
     const isUncompletedTask = () => {
       const sig = getLatestSignatureForBlock(cleanBlockId);
-      if (!sig) return true;
+      if (!sig) {
+        // Never treat Adsgram's initial pre-fetch skeleton state as ready when fetch observer is active
+        return !fetchObserverActive;
+      }
       return !completedTaskSignatures.has(sig);
     };
 
     const isActionableTaskVisible = () =>
       hasRenderedContent() &&
+      !hasSkeletonInShadow() &&
       (isGoSlotActive() || isClaimSlotActive()) &&
       isUncompletedTask();
 
@@ -286,6 +306,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       const sig = activeSignatureRef.current || getLatestSignatureForBlock(cleanBlockId);
       if (sig) persistCompletedSignature(sig);
       activeSignatureRef.current = '';
+      latestTaskSignatureByBlock.delete(normalizeTaskKey(cleanBlockId));
 
       rewardLockedUntil = Date.now() + 4000;
       setFreshTaskBanner(false);
@@ -299,6 +320,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
     const handleEmpty = () => {
       if (disposed) return;
+      latestTaskSignatureByBlock.delete(normalizeTaskKey(cleanBlockId));
       setStatus('loading');
       void checkAdGuardDnsBlock().then((res) => {
         if (disposed) return;
@@ -320,7 +342,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       if (Date.now() < rewardLockedUntil) return;
 
       if (waitingNextTaskRef.current) {
-        if (isGoSlotActive() && isUncompletedTask()) {
+        if (isGoSlotActive() && !hasSkeletonInShadow() && isUncompletedTask()) {
           clearNextPoll();
           waitingNextTaskRef.current = false;
           setWaitingNextTask(false);
@@ -341,6 +363,11 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       }
     };
 
+    const handleAdvLoaded = () => {
+      if (!disposed) markReadyIfActive();
+    };
+
+    window.addEventListener(ADV_LOADED_EVENT, handleAdvLoaded);
     el.addEventListener('reward', handleReward);
     el.addEventListener('onBannerNotFound', handleEmpty);
     el.addEventListener('onError', handleEmpty);
@@ -385,6 +412,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     return () => {
       disposed = true;
       clearNextPoll();
+      window.removeEventListener(ADV_LOADED_EVENT, handleAdvLoaded);
       el.removeEventListener('reward', handleReward);
       el.removeEventListener('onBannerNotFound', handleEmpty);
       el.removeEventListener('onError', handleEmpty);
@@ -469,9 +497,16 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
           {/* Keep full width layout during load/next-check so custom element measures and swaps smoothly */}
           <div
+            aria-hidden={hideNativeTask}
+            onClickCapture={(e) => {
+              if (hideNativeTask) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
             className={
               hideNativeTask
-                ? 'pointer-events-none absolute inset-x-0 top-0 w-full opacity-0'
+                ? 'pointer-events-none invisible absolute inset-x-0 top-0 w-full select-none opacity-0'
                 : 'relative block w-full transition-opacity opacity-100'
             }
           >
@@ -491,14 +526,30 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
               <div
                 ref={goSlotRef}
                 slot="button"
-                className="leaf-sponsored-btn leaf-btn-primary"
+                aria-disabled={hideNativeTask}
+                tabIndex={hideNativeTask ? -1 : 0}
+                onClickCapture={(e) => {
+                  if (hideNativeTask) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+                className={`leaf-sponsored-btn leaf-btn-primary ${hideNativeTask ? 'pointer-events-none opacity-50' : ''}`}
               >
                 Go
               </div>,
               <div
                 ref={claimSlotRef}
                 slot="claim"
-                className="leaf-sponsored-btn leaf-sponsored-btn-claim"
+                aria-disabled={hideNativeTask}
+                tabIndex={hideNativeTask ? -1 : 0}
+                onClickCapture={(e) => {
+                  if (hideNativeTask) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+                className={`leaf-sponsored-btn leaf-sponsored-btn-claim ${hideNativeTask ? 'pointer-events-none opacity-50' : ''}`}
               >
                 Claim
               </div>,
