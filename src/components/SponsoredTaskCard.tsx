@@ -26,6 +26,8 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   onOpenAdGuardTutorial,
 }) => {
   const ref = useRef<HTMLElement | null>(null);
+  const goSlotRef = useRef<HTMLDivElement | null>(null);
+  const doneSlotRef = useRef<HTMLDivElement | null>(null);
   const onRewardRef = useRef(onReward);
   onRewardRef.current = onReward;
   const onAdGuardDetectedRef = useRef(onAdGuardDetected);
@@ -34,12 +36,21 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [dnsBlocked, setDnsBlocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [waitingNextTask, setWaitingNextTask] = useState(false);
+  const waitingNextTaskRef = useRef(false);
+  waitingNextTaskRef.current = waitingNextTask;
+  const [nextTaskSeconds, setNextTaskSeconds] = useState(0);
+  const [freshTaskBanner, setFreshTaskBanner] = useState(false);
+  const [autoRetrySeconds, setAutoRetrySeconds] = useState(0);
 
   const cleanBlockId = blockId.trim();
   const isValidBlock = /^task-\d+$/i.test(cleanBlockId);
   const isTelegram = typeof window !== 'undefined' && Boolean(window.Telegram?.WebApp?.initData);
 
   const handleRetryLoad = () => {
+    setWaitingNextTask(false);
+    setNextTaskSeconds(0);
+    setAutoRetrySeconds(0);
     if (typeof customElements === 'undefined' || !customElements.get('adsgram-task')) {
       void reloadAdsgramSdkScript().then(() => {
         setAttempt((prev) => prev + 1);
@@ -56,12 +67,22 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     let disposed = false;
     setStatus('loading');
     setDnsBlocked(false);
+    setWaitingNextTask(false);
+    setNextTaskSeconds(0);
+    setAutoRetrySeconds(0);
 
     const handleReward = () => {
       onRewardRef.current();
+      if (!disposed) {
+        setFreshTaskBanner(false);
+        setWaitingNextTask(true);
+        setNextTaskSeconds(32);
+      }
     };
     const handleEmpty = () => {
       if (disposed) return;
+      setWaitingNextTask(false);
+      setNextTaskSeconds(0);
       setStatus('empty');
       void checkAdGuardDnsBlock().then((res) => {
         if (!disposed && res.blocked) {
@@ -76,8 +97,18 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       return el.offsetHeight > 24 || rect.height > 24;
     };
 
+    const isGoSlotActive = () => {
+      const goEl = goSlotRef.current;
+      const doneEl = doneSlotRef.current;
+      if (!goEl) return false;
+      const goH = goEl.getBoundingClientRect().height;
+      const doneH = doneEl ? doneEl.getBoundingClientRect().height : 0;
+      return goH > 10 && doneH <= 2;
+    };
+
     const markReadyIfRendered = () => {
-      if (!disposed && hasRenderedContent()) {
+      if (disposed) return;
+      if (hasRenderedContent()) {
         setStatus('ready');
       }
     };
@@ -102,9 +133,22 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       });
     }
 
-    // Immediate + fast polling so ready tasks reveal without delay
+    // Immediate + fast polling so ready tasks reveal without delay and
+    // new tasks after completion are detected immediately.
     markReadyIfRendered();
-    const interval = window.setInterval(markReadyIfRendered, 200);
+    const interval = window.setInterval(() => {
+      if (disposed) return;
+      markReadyIfRendered();
+      if (waitingNextTaskRef.current && isGoSlotActive()) {
+        waitingNextTaskRef.current = false;
+        setWaitingNextTask(false);
+        setNextTaskSeconds(0);
+        setFreshTaskBanner(true);
+        window.setTimeout(() => {
+          if (!disposed) setFreshTaskBanner(false);
+        }, 3000);
+      }
+    }, 250);
 
     // Stop spinning after 2 minutes if no banner event fired
     const timeout = window.setTimeout(() => {
@@ -125,6 +169,44 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       window.clearTimeout(timeout);
     };
   }, [attempt, cleanBlockId, isTelegram, isValidBlock]);
+
+  // Countdown while Adsgram prepares the next task (~30s) after completing one
+  useEffect(() => {
+    if (!waitingNextTask) return;
+    const timer = window.setInterval(() => {
+      setNextTaskSeconds((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          // Fallback force-reload if the closed shadow DOM didn't switch to Go yet
+          setWaitingNextTask(false);
+          setAttempt((a) => a + 1);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [waitingNextTask]);
+
+  // Auto-retry in background if temporarily empty (not DNS blocked)
+  useEffect(() => {
+    if (status !== 'empty' || dnsBlocked || attempt >= 5) {
+      setAutoRetrySeconds(0);
+      return;
+    }
+    setAutoRetrySeconds(15);
+    const timer = window.setInterval(() => {
+      setAutoRetrySeconds((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          setAttempt((a) => a + 1);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [attempt, dnsBlocked, status]);
 
   if (!isValidBlock) return null;
 
@@ -225,7 +307,9 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                 <>
                   <p className="text-sm font-bold text-[#0C2316]">এই মুহূর্তে নতুন টাস্ক পাওয়া যায়নি</p>
                   <p className="mt-1 text-xs text-[#506C5B]">
-                    কিছুক্ষণ পর আবার চেষ্টা করুন — নতুন টাস্ক এলেই এখানে দেখা যাবে।
+                    {autoRetrySeconds > 0
+                      ? `${autoRetrySeconds} সেকেন্ড পর রিফ্রেশ ছাড়াই অটো নতুন টাস্ক চেক করা হবে...`
+                      : 'কিছুক্ষণ পর আবার চেষ্টা করুন — নতুন টাস্ক এলেই এখানে দেখা যাবে।'}
                   </p>
                   <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
                     <button
@@ -251,11 +335,31 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
             </div>
           )}
 
+          {status === 'ready' && waitingNextTask && (
+            <div className="mb-3 flex items-center justify-between gap-2.5 rounded-xl border border-[#BCE2C5] bg-[#EDF9F0] px-3 py-2.5 text-xs text-[#15803D]">
+              <div className="flex items-center gap-2 font-bold">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                <span>টাস্ক সম্পন্ন! পরের টাস্ক অটো লোড হচ্ছে...</span>
+              </div>
+              <span className="shrink-0 rounded-lg bg-white px-2 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ring-1 ring-[#CBE6D0]">
+                {nextTaskSeconds}s
+              </span>
+            </div>
+          )}
+
+          {status === 'ready' && !waitingNextTask && freshTaskBanner && (
+            <div className="mb-3 rounded-xl border border-[#BCE2C5] bg-[#EDF9F0] px-3 py-2 text-xs font-bold text-[#15803D]">
+              ✨ নতুন টাস্ক লোড হয়েছে! এখনই সম্পন্ন করে বোনাস নিন।
+            </div>
+          )}
+
           {/* Keep full width layout during load so custom element measures and reveals instantly */}
           <div
             className={
               status === 'ready'
-                ? 'relative block w-full'
+                ? `relative block w-full transition-opacity ${
+                    waitingNextTask ? 'pointer-events-none opacity-55' : 'opacity-100'
+                  }`
                 : 'pointer-events-none absolute inset-x-0 top-0 w-full opacity-0'
             }
           >
@@ -272,13 +376,21 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
               <span slot="reward" className="leaf-sponsored-reward tabular-nums">
                 +৳{rewardBdt.toFixed(2)}
               </span>,
-              <div slot="button" className="leaf-sponsored-btn leaf-btn-primary">
+              <div
+                ref={goSlotRef}
+                slot="button"
+                className="leaf-sponsored-btn leaf-btn-primary"
+              >
                 Go
               </div>,
               <div slot="claim" className="leaf-sponsored-btn leaf-sponsored-btn-claim">
                 Claim
               </div>,
-              <div slot="done" className="leaf-sponsored-btn leaf-sponsored-btn-done">
+              <div
+                ref={doneSlotRef}
+                slot="done"
+                className="leaf-sponsored-btn leaf-sponsored-btn-done"
+              >
                 Done
               </div>,
             )}
