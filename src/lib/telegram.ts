@@ -244,6 +244,7 @@ export function getAdsgramCooldownRemainingMs(): number {
 
 interface SingleAttemptResult {
   done: boolean;
+  adStarted: boolean;
   skipped: boolean;
   bannerNotFound: boolean;
   nonStopShow: boolean;
@@ -252,13 +253,51 @@ interface SingleAttemptResult {
   rawMsg: string;
 }
 
+function isAdsgramOverlayVisible(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const videos = document.querySelectorAll<HTMLVideoElement>('video');
+    for (const v of videos) {
+      const rect = v.getBoundingClientRect();
+      if (rect.width >= 100 && rect.height >= 100) {
+        return true;
+      }
+    }
+
+    const candidates = document.querySelectorAll<HTMLElement>(
+      'iframe[src*="adsgram"], [id*="adsgram"], [class*="adsgram"]',
+    );
+    for (const el of candidates) {
+      if (el.tagName.toLowerCase() === 'adsgram-task') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= 200 && rect.height >= 200) {
+        return true;
+      }
+    }
+
+    for (const child of Array.from(document.body.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      const tag = child.tagName.toLowerCase();
+      if (child.id === 'root' || tag === 'script' || tag === 'style' || tag === 'link') continue;
+      const rect = child.getBoundingClientRect();
+      if (rect.width >= window.innerWidth * 0.75 && rect.height >= window.innerHeight * 0.65) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore DOM query errors
+  }
+  return false;
+}
+
 async function runSingleAdsgramAttempt(
   targetBlockId: string,
-  timeoutMs = ADSGRAM_LOAD_TIMEOUT_MS,
+  loadTimeoutMs = ADSGRAM_LOAD_TIMEOUT_MS,
 ): Promise<SingleAttemptResult> {
   if (!window.Adsgram) {
     return {
       done: false,
+      adStarted: false,
       skipped: false,
       bannerNotFound: false,
       nonStopShow: false,
@@ -268,14 +307,64 @@ async function runSingleAdsgramAttempt(
     };
   }
 
+  let adStarted = false;
+  let rewarded = false;
   let bannerNotFound = false;
   let nonStopShow = false;
   let tooLongSession = false;
   let skipped = false;
   let timedOut = false;
-  let timeoutId: number | null = null;
+  let finished = false;
+  let loadTimerId: number | null = null;
+  let playbackSafetyTimerId: number | null = null;
 
   const controller = window.Adsgram.init({ blockId: targetBlockId, debug: false });
+
+  let rejectWait: ((err: Error) => void) | null = null;
+
+  const clearTimers = () => {
+    if (loadTimerId !== null) {
+      window.clearTimeout(loadTimerId);
+      loadTimerId = null;
+    }
+    if (playbackSafetyTimerId !== null) {
+      window.clearTimeout(playbackSafetyTimerId);
+      playbackSafetyTimerId = null;
+    }
+  };
+
+  const markAdStarted = () => {
+    if (adStarted || finished) return;
+    adStarted = true;
+    if (loadTimerId !== null) {
+      window.clearTimeout(loadTimerId);
+      loadTimerId = null;
+    }
+    // Give actively playing Adsgram ads plenty of time to finish (never cut off at 15-60s)
+    if (playbackSafetyTimerId === null) {
+      playbackSafetyTimerId = window.setTimeout(() => {
+        if (finished) return;
+        timedOut = true;
+        try {
+          controller.destroy?.();
+        } catch {
+          // Ignore cleanup failure
+        }
+        rejectWait?.(new Error('Ad playback timed out'));
+      }, 180_000);
+    }
+  };
+
+  const handleStart = () => {
+    markAdStarted();
+  };
+  const handleReward = () => {
+    rewarded = true;
+    markAdStarted();
+  };
+  const handleComplete = () => {
+    markAdStarted();
+  };
   const handleBannerNotFound = () => {
     bannerNotFound = true;
   };
@@ -295,6 +384,9 @@ async function runSingleAdsgramAttempt(
   // Register listeners so Adsgram SDK emits events cleanly instead of opening
   // blocking native "Oops! No ads available..." Telegram alert dialogs.
   try {
+    controller.addEventListener?.('onStart', handleStart);
+    controller.addEventListener?.('onReward', handleReward);
+    controller.addEventListener?.('onComplete', handleComplete);
     controller.addEventListener?.('onBannerNotFound', handleBannerNotFound);
     controller.addEventListener?.('onNonStopShow', handleNonStopShow);
     controller.addEventListener?.('onTooLongSession', handleTooLongSession);
@@ -304,25 +396,35 @@ async function runSingleAdsgramAttempt(
     // Call show() synchronously without prior awaits when SDK is loaded so mobile
     // WebViews keep user gesture activation intact for smooth video playback.
     const showPromise = controller.show();
-    const res = await Promise.race([
-      showPromise,
-      new Promise<never>((_, reject) => {
-        timeoutId = window.setTimeout(() => {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      rejectWait = reject;
+      const scheduleLoadCheck = (delayMs: number) => {
+        loadTimerId = window.setTimeout(() => {
+          if (finished) return;
+          if (adStarted || isAdsgramOverlayVisible()) {
+            markAdStarted();
+            return;
+          }
           timedOut = true;
           try {
             controller.destroy?.();
           } catch {
-            // Ignore cleanup failure on stalled player
+            // Ignore cleanup failure on stalled load
           }
           reject(new Error('Ad load timed out'));
-        }, timeoutMs);
-      }),
-    ]);
+        }, delayMs);
+      };
+      scheduleLoadCheck(loadTimeoutMs);
+    });
+
+    const res = await Promise.race([showPromise, timeoutPromise]);
+    finished = true;
 
     const rawMsg = typeof res?.description === 'string' ? res.description : '';
-    if (res?.done) {
+    if (res?.done || rewarded) {
       return {
         done: true,
+        adStarted: true,
         skipped: false,
         bannerNotFound: false,
         nonStopShow: false,
@@ -333,6 +435,7 @@ async function runSingleAdsgramAttempt(
     }
     return {
       done: false,
+      adStarted,
       skipped: skipped || /skip/i.test(rawMsg),
       bannerNotFound:
         bannerNotFound || /no available ad|no ads|no banner|not found/i.test(rawMsg),
@@ -342,6 +445,19 @@ async function runSingleAdsgramAttempt(
       rawMsg,
     };
   } catch (err) {
+    finished = true;
+    if (rewarded) {
+      return {
+        done: true,
+        adStarted: true,
+        skipped: false,
+        bannerNotFound: false,
+        nonStopShow: false,
+        tooLongSession: false,
+        timedOut: false,
+        rawMsg: '',
+      };
+    }
     const rawMsg =
       err && typeof err === 'object' && 'description' in err && typeof err.description === 'string'
         ? err.description
@@ -350,6 +466,7 @@ async function runSingleAdsgramAttempt(
           : '';
     return {
       done: false,
+      adStarted,
       skipped: skipped || /skip/i.test(rawMsg),
       bannerNotFound:
         bannerNotFound || /no available ad|no ads|no banner|not found/i.test(rawMsg),
@@ -359,10 +476,12 @@ async function runSingleAdsgramAttempt(
       rawMsg,
     };
   } finally {
-    if (timeoutId !== null) {
-      window.clearTimeout(timeoutId);
-    }
+    finished = true;
+    clearTimers();
     try {
+      controller.removeEventListener?.('onStart', handleStart);
+      controller.removeEventListener?.('onReward', handleReward);
+      controller.removeEventListener?.('onComplete', handleComplete);
       controller.removeEventListener?.('onBannerNotFound', handleBannerNotFound);
       controller.removeEventListener?.('onNonStopShow', handleNonStopShow);
       controller.removeEventListener?.('onTooLongSession', handleTooLongSession);
@@ -417,10 +536,12 @@ export async function tryShowMonetagRewardedInterstitial(): Promise<{
   }
 }
 
+let adFlowInProgress = false;
+
 /**
  * Always prioritizes Adsgram first. Tries Adsgram for up to 1 minute
- * (ADSGRAM_FALLBACK_AFTER_MS); only if Adsgram fails to deliver an ad within
- * 1 minute does it fall back to Monetag Rewarded Interstitial (show_12596147).
+ * (ADSGRAM_FALLBACK_AFTER_MS); only if no Adsgram ad starts within 1 minute
+ * does it fall back to Monetag Rewarded Interstitial (show_12596147).
  * Every subsequent ad request resets priority back to Adsgram first.
  */
 export async function tryShowAdsgramSdk(
@@ -439,45 +560,205 @@ export async function tryShowAdsgramSdk(
     | 'timeout';
   message?: string;
 }> {
-  const primaryId = normalizeAdsgramVideoBlockId(blockId);
-  const secondaryId = normalizeAdsgramVideoBlockId(fallbackBlockId);
-  const initialId = primaryId || secondaryId;
-
-  const tgPresent = Boolean(window.Telegram?.WebApp?.initData);
-  if (!tgPresent) {
-    return { usedSdk: false, done: false, reason: 'outside_telegram' };
+  if (adFlowInProgress) {
+    return {
+      usedSdk: true,
+      done: false,
+      reason: 'rate_limit',
+      message: 'একটি অ্যাড ইতোমধ্যে চলছে, অনুগ্রহ করে অপেক্ষা করুন।',
+    };
   }
 
-  const remainingCooldown = getAdsgramCooldownRemainingMs();
-  if (remainingCooldown > 0) {
-    await new Promise((resolve) => window.setTimeout(resolve, remainingCooldown));
-  }
+  adFlowInProgress = true;
+  try {
+    const primaryId = normalizeAdsgramVideoBlockId(blockId);
+    const secondaryId = normalizeAdsgramVideoBlockId(fallbackBlockId);
+    const initialId = primaryId || secondaryId;
 
-  // If Adsgram isn't configured at all, try Monetag directly if ready
-  if (!initialId) {
-    const monetagRes = await tryShowMonetagRewardedInterstitial();
-    if (monetagRes.done) {
-      lastAdCompletedAt = Date.now();
-      return { usedSdk: true, done: true, message: '' };
+    const tgPresent = Boolean(window.Telegram?.WebApp?.initData);
+    if (!tgPresent) {
+      return { usedSdk: false, done: false, reason: 'outside_telegram' };
     }
-    return monetagRes.usedSdk
-      ? monetagRes
-      : { usedSdk: false, done: false, reason: 'unconfigured' };
-  }
 
-  const adsgramDeadline = Date.now() + ADSGRAM_FALLBACK_AFTER_MS;
+    const remainingCooldown = getAdsgramCooldownRemainingMs();
+    if (remainingCooldown > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, remainingCooldown));
+    }
 
-  // Ensure Adsgram SDK is loaded first (give Adsgram priority before falling back to Monetag)
-  if (!window.Adsgram) {
-    let loaded = await waitForAdsgramSdk(4000);
-    if (!loaded || !window.Adsgram) {
-      loaded = await reloadAdsgramSdkScript(true);
-      if (loaded && !window.Adsgram) {
-        loaded = await waitForAdsgramSdk(3000);
+    // If Adsgram isn't configured at all, try Monetag directly if ready
+    if (!initialId) {
+      const monetagRes = await tryShowMonetagRewardedInterstitial();
+      if (monetagRes.done) {
+        lastAdCompletedAt = Date.now();
+        return { usedSdk: true, done: true, message: '' };
+      }
+      return monetagRes.usedSdk
+        ? monetagRes
+        : { usedSdk: false, done: false, reason: 'unconfigured' };
+    }
+
+    const adsgramDeadline = Date.now() + ADSGRAM_FALLBACK_AFTER_MS;
+
+    // Ensure Adsgram SDK is loaded first (give Adsgram priority before falling back to Monetag)
+    if (!window.Adsgram) {
+      let loaded = await waitForAdsgramSdk(4000);
+      if (!loaded || !window.Adsgram) {
+        loaded = await reloadAdsgramSdkScript(true);
+        if (loaded && !window.Adsgram) {
+          loaded = await waitForAdsgramSdk(3000);
+        }
+      }
+
+      if (!loaded || !window.Adsgram) {
+        const dnsCheck = await checkAdGuardDnsBlock();
+        if (dnsCheck.blocked) {
+          return {
+            usedSdk: false,
+            done: false,
+            reason: 'adblock',
+            message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+          };
+        }
+
+        // If not AdGuard-blocked, retry Adsgram SDK load until 1-minute priority budget runs out
+        while (!window.Adsgram && Date.now() < adsgramDeadline - 2000) {
+          const waitMs = Math.min(6000, adsgramDeadline - Date.now() - 1000);
+          if (waitMs <= 0) break;
+          await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+          await reloadAdsgramSdkScript(true);
+        }
+
+        if (!window.Adsgram) {
+          const monetagRes = await tryShowMonetagRewardedInterstitial();
+          if (monetagRes.done) {
+            lastAdCompletedAt = Date.now();
+            return { usedSdk: true, done: true, message: '' };
+          }
+          if (monetagRes.usedSdk) {
+            return monetagRes;
+          }
+
+          return {
+            usedSdk: true,
+            done: false,
+            reason: 'timeout',
+            message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+          };
+        }
       }
     }
 
-    if (!loaded || !window.Adsgram) {
+    // Keep trying Adsgram (primary -> backup) across the 1-minute load priority window
+    const roundTargets =
+      secondaryId && secondaryId !== initialId ? [initialId, secondaryId] : [initialId];
+
+    let lastResult: SingleAttemptResult | null = null;
+    let round = 0;
+
+    while (Date.now() < adsgramDeadline - 1000) {
+      let stopTryingAdsgram = false;
+      let reloadedSession = false;
+
+      for (let i = 0; i < roundTargets.length; i++) {
+        const remainingBudget = adsgramDeadline - Date.now();
+        if (remainingBudget <= 1000) {
+          break;
+        }
+
+        if (i > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+        }
+
+        const budgetAfterPause = adsgramDeadline - Date.now();
+        if (budgetAfterPause <= 1000) {
+          break;
+        }
+
+        const attemptLoadTimeoutMs =
+          roundTargets.length > 1 ? Math.min(budgetAfterPause, 28_000) : budgetAfterPause;
+        const res = await runSingleAdsgramAttempt(roundTargets[i], attemptLoadTimeoutMs);
+        lastResult = res;
+
+        if (res.done) {
+          lastAdCompletedAt = Date.now();
+          return { usedSdk: true, done: true, message: '' };
+        }
+
+        // If an Adsgram ad actually started (or user skipped it), NEVER launch Monetag on top!
+        if (res.skipped || res.adStarted) {
+          stopTryingAdsgram = true;
+          break;
+        }
+
+        if (res.tooLongSession && !reloadedSession) {
+          reloadedSession = true;
+          await reloadAdsgramSdkScript(true);
+        }
+      }
+
+      if (stopTryingAdsgram) {
+        break;
+      }
+
+      const remainingAfterRound = adsgramDeadline - Date.now();
+      if (remainingAfterRound <= 2000) {
+        break;
+      }
+
+      round += 1;
+      const retryWaitMs = Math.min(round === 1 ? 4500 : 6000, remainingAfterRound - 1000);
+      if (retryWaitMs > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, retryWaitMs));
+      }
+    }
+
+    if (lastResult?.skipped || lastResult?.adStarted) {
+      return {
+        usedSdk: true,
+        done: false,
+        message: 'অ্যাড সম্পূর্ণ দেখার আগেই বন্ধ করা হয়েছে। বোনাস পেতে পুরো অ্যাড দেখুন।',
+      };
+    }
+
+    // 1-minute Adsgram priority window ended without an Adsgram ad -> show Monetag Rewarded Interstitial
+    const monetagFallback = await tryShowMonetagRewardedInterstitial();
+    if (monetagFallback.done) {
+      lastAdCompletedAt = Date.now();
+      return { usedSdk: true, done: true, message: '' };
+    }
+    if (monetagFallback.usedSdk) {
+      return monetagFallback;
+    }
+
+    if (lastResult?.nonStopShow) {
+      return {
+        usedSdk: true,
+        done: false,
+        reason: 'rate_limit',
+        message: 'খুব দ্রুত ক্লিক করা হয়েছে! ৫ সেকেন্ড পর আবার চেষ্টা করুন।',
+      };
+    }
+
+    if (lastResult?.timedOut) {
+      return {
+        usedSdk: true,
+        done: false,
+        reason: 'timeout',
+        message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+      };
+    }
+
+    if (lastResult?.tooLongSession) {
+      return {
+        usedSdk: true,
+        done: false,
+        reason: 'too_long_session',
+        message: 'সেশন পুরনো হয়ে গেছে — অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+      };
+    }
+
+    const rawMsg = lastResult?.rawMsg || '';
+    if (!rawMsg || /fetch|network|error|failed|load|blocked/i.test(rawMsg)) {
       const dnsCheck = await checkAdGuardDnsBlock();
       if (dnsCheck.blocked) {
         return {
@@ -487,171 +768,27 @@ export async function tryShowAdsgramSdk(
           message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
         };
       }
-
-      // If not AdGuard-blocked, retry Adsgram SDK load until 1-minute priority budget runs out
-      while (!window.Adsgram && Date.now() < adsgramDeadline - 2000) {
-        const waitMs = Math.min(6000, adsgramDeadline - Date.now() - 1000);
-        if (waitMs <= 0) break;
-        await new Promise((resolve) => window.setTimeout(resolve, waitMs));
-        await reloadAdsgramSdkScript(true);
-      }
-
-      if (!window.Adsgram) {
-        const monetagRes = await tryShowMonetagRewardedInterstitial();
-        if (monetagRes.done) {
-          lastAdCompletedAt = Date.now();
-          return { usedSdk: true, done: true, message: '' };
-        }
-        if (monetagRes.usedSdk) {
-          return monetagRes;
-        }
-
-        return {
-          usedSdk: true,
-          done: false,
-          reason: 'timeout',
-          message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
-        };
-      }
-    }
-  }
-
-  // Keep trying Adsgram (primary -> backup) across the full 1-minute priority window
-  const roundTargets =
-    secondaryId && secondaryId !== initialId ? [initialId, secondaryId] : [initialId];
-
-  let lastResult: SingleAttemptResult | null = null;
-  let round = 0;
-
-  while (Date.now() < adsgramDeadline - 1000) {
-    let userSkipped = false;
-    let reloadedSession = false;
-
-    for (let i = 0; i < roundTargets.length; i++) {
-      const remainingBudget = adsgramDeadline - Date.now();
-      if (remainingBudget <= 1000) {
-        break;
-      }
-
-      if (i > 0) {
-        await new Promise((resolve) => window.setTimeout(resolve, 600));
-      }
-
-      const budgetAfterPause = adsgramDeadline - Date.now();
-      if (budgetAfterPause <= 1000) {
-        break;
-      }
-
-      const attemptTimeoutMs = Math.min(budgetAfterPause, 26_000);
-      const res = await runSingleAdsgramAttempt(roundTargets[i], attemptTimeoutMs);
-      lastResult = res;
-
-      if (res.done) {
-        lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, message: '' };
-      }
-
-      if (res.skipped) {
-        userSkipped = true;
-        break;
-      }
-
-      if (res.tooLongSession && !reloadedSession) {
-        reloadedSession = true;
-        await reloadAdsgramSdkScript(true);
-      }
     }
 
-    if (userSkipped) {
-      break;
-    }
-
-    const remainingAfterRound = adsgramDeadline - Date.now();
-    if (remainingAfterRound <= 2000) {
-      break;
-    }
-
-    round += 1;
-    const retryWaitMs = Math.min(round === 1 ? 4500 : 6000, remainingAfterRound - 1000);
-    if (retryWaitMs > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, retryWaitMs));
-    }
-  }
-
-  if (lastResult?.skipped) {
-    return {
-      usedSdk: true,
-      done: false,
-      message: 'অ্যাড সম্পূর্ণ দেখার আগেই বন্ধ করা হয়েছে। বোনাস পেতে পুরো অ্যাড দেখুন।',
-    };
-  }
-
-  // 1-minute Adsgram priority window ended without an Adsgram ad -> show Monetag Rewarded Interstitial
-  const monetagFallback = await tryShowMonetagRewardedInterstitial();
-  if (monetagFallback.done) {
-    lastAdCompletedAt = Date.now();
-    return { usedSdk: true, done: true, message: '' };
-  }
-  if (monetagFallback.usedSdk) {
-    return monetagFallback;
-  }
-
-  if (lastResult?.nonStopShow) {
-    return {
-      usedSdk: true,
-      done: false,
-      reason: 'rate_limit',
-      message: 'খুব দ্রুত ক্লিক করা হয়েছে! ৫ সেকেন্ড পর আবার চেষ্টা করুন।',
-    };
-  }
-
-  if (lastResult?.timedOut) {
-    return {
-      usedSdk: true,
-      done: false,
-      reason: 'timeout',
-      message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
-    };
-  }
-
-  if (lastResult?.tooLongSession) {
-    return {
-      usedSdk: true,
-      done: false,
-      reason: 'too_long_session',
-      message: 'সেশন পুরনো হয়ে গেছে — অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
-    };
-  }
-
-  const rawMsg = lastResult?.rawMsg || '';
-  if (!rawMsg || /fetch|network|error|failed|load|blocked/i.test(rawMsg)) {
-    const dnsCheck = await checkAdGuardDnsBlock();
-    if (dnsCheck.blocked) {
+    if (lastResult?.bannerNotFound) {
       return {
-        usedSdk: false,
+        usedSdk: true,
         done: false,
-        reason: 'adblock',
-        message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
+        reason: 'no_fill',
+        message: 'এই মুহূর্তে কোনো অ্যাড পাওয়া যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন বা Tasks থেকে টাস্ক করুন।',
       };
     }
+
+    const friendlyMsg = /moderation/i.test(rawMsg)
+      ? 'অ্যাড ইউনিট রিভিউতে আছে, কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      : /wrong referer|not equal/i.test(rawMsg)
+        ? 'অ্যাড ইউনিট কনফিগারেশন মিলছে না। Admin Settings থেকে Block ID যাচাই করুন।'
+        : !rawMsg || /adsgram|http|\/\/|unit|blockid|fill|not ready|no ad|render|play/i.test(rawMsg)
+          ? 'এই মুহূর্তে কোনো অ্যাড লোড হয়নি। কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
+          : rawMsg;
+
+    return { usedSdk: true, done: false, message: friendlyMsg };
+  } finally {
+    adFlowInProgress = false;
   }
-
-  if (lastResult?.bannerNotFound) {
-    return {
-      usedSdk: true,
-      done: false,
-      reason: 'no_fill',
-      message: 'এই মুহূর্তে কোনো অ্যাড পাওয়া যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন বা Tasks থেকে টাস্ক করুন।',
-    };
-  }
-
-  const friendlyMsg = /moderation/i.test(rawMsg)
-    ? 'অ্যাড ইউনিট রিভিউতে আছে, কিছুক্ষণ পর আবার চেষ্টা করুন।'
-    : /wrong referer|not equal/i.test(rawMsg)
-      ? 'অ্যাড ইউনিট কনফিগারেশন মিলছে না। Admin Settings থেকে Block ID যাচাই করুন।'
-      : !rawMsg || /adsgram|http|\/\/|unit|blockid|fill|not ready|no ad|render|play/i.test(rawMsg)
-        ? 'এই মুহূর্তে কোনো অ্যাড লোড হয়নি। কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
-        : rawMsg;
-
-  return { usedSdk: true, done: false, message: friendlyMsg };
 }

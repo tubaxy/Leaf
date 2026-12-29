@@ -68,6 +68,7 @@ export default function App() {
   const [adRetryNonce, setAdRetryNonce] = useState(0);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const refreshingRef = useRef(false);
+  const adWatchLockRef = useRef(false);
 
   const showToast = useCallback((kind: 'success' | 'error', text: string) => {
     setToast({ kind, text });
@@ -203,6 +204,8 @@ export default function App() {
           setActiveTab('tasks');
           return;
         }
+        if (adWatchLockRef.current) return;
+        adWatchLockRef.current = true;
         const blockId =
           normalizeAdsgramVideoBlockId(task.adsgramBlockId) ||
           normalizeAdsgramVideoBlockId(data?.adsgramBlockId);
@@ -212,6 +215,7 @@ export default function App() {
         try {
           sdkResult = await tryShowAdsgramSdk(blockId, backupBlockId);
         } finally {
+          adWatchLockRef.current = false;
           setBusyTaskId(null);
         }
         if (!sdkResult.usedSdk) {
