@@ -128,7 +128,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }, 250);
 
-    // Gentle mid-flight retry at 15s & 45s if CDN connection stalled
+    // Gentle mid-flight retry at 15s, 45s & 120s if CDN connection stalled
     const retry15 = window.setTimeout(() => {
       if (!disposed && !window.Adsgram) {
         void reloadAdsgramSdkScript(true).then((loaded) => {
@@ -151,7 +151,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }, 45_000);
 
-    // Strict 1.5-minute (90s) timeout -> show popup telling user to exit & reopen app
+    const retry120 = window.setTimeout(() => {
+      if (!disposed && !window.Adsgram) {
+        void reloadAdsgramSdkScript(true).then((loaded) => {
+          if (!disposed && (loaded || window.Adsgram)) {
+            warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+            setAdSdkReady(true);
+          }
+        });
+      }
+    }, 120_000);
+
+    // 5-minute timeout -> show popup telling user to exit & reopen app
     const timeout = window.setTimeout(() => {
       if (!disposed && !window.Adsgram) {
         setAdSdkTimedOut(true);
@@ -165,6 +176,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.clearInterval(interval);
       window.clearTimeout(retry15);
       window.clearTimeout(retry45);
+      window.clearTimeout(retry120);
       window.clearTimeout(timeout);
     };
   }, [adGuardBlocked, adRetryNonce, adsgramBlockId2, insideTelegram, onAdLoadTimeout, primaryBlockTarget]);
@@ -361,15 +373,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
                     অ্যাড চলছে...
                   </>
-                ) : isAdWarmingUp ? (
+                ) : isAdWarmingUp || isCooldown ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
                     অ্যাড লোড হচ্ছে...
-                  </>
-                ) : isCooldown ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
-                    তৈরি হচ্ছে ({Math.ceil(cooldownMs / 1000)}s)
                   </>
                 ) : adGuardBlocked && primaryAdTask ? (
                   <>
@@ -394,7 +401,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {primaryAdTask && insideTelegram && adSdkTimedOut && !adSdkReady && !adGuardBlocked && (
           <div className="relative z-10 mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#F5C6C6] bg-[#FEF2F2] px-3 py-2 text-[11px] font-semibold text-[#B91C1C]">
-            <span>১.৫ মিনিটে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।</span>
+            <span>৫ মিনিটে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।</span>
             <button
               type="button"
               onClick={() => onAdLoadTimeout?.()}

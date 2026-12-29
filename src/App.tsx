@@ -643,7 +643,7 @@ export default function App() {
         }}
       />
 
-      {/* 1.5-Minute Ad Load Timeout Popup */}
+      {/* 5-Minute Ad Load Timeout Popup */}
       <AdLoadTimeoutModal
         open={adTimeoutModalOpen}
         onClose={() => setAdTimeoutModalOpen(false)}

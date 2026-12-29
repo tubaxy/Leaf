@@ -92,7 +92,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               আনলিমিটেড টাস্ক জোন
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-[#D1FAE5]">
-              এখানে আনলিমিটেড টাস্ক দেওয়া হয়, জাস্ট লোড হলেই করতে পারবেন। লোড হতে ৩০ সেকেন্ড থেকে ১.৫ মিনিট সময় লাগতে পারে।
+              এখানে আনলিমিটেড টাস্ক দেওয়া হয়, জাস্ট লোড হলেই করতে পারবেন।
             </p>
             {adGuardBlocked && onOpenAdGuardTutorial && (
               <button

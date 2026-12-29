@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from '../lib/adguard.ts';
+import { ADSGRAM_LOAD_TIMEOUT_MS } from '../lib/telegram.ts';
 
 interface SponsoredTaskCardProps {
   blockId: string;
@@ -11,13 +12,12 @@ interface SponsoredTaskCardProps {
   onAdLoadTimeout?: () => void;
 }
 
-type LoadStatus = 'loading' | 'ready' | 'empty';
+type LoadStatus = 'loading' | 'ready' | 'dns_blocked';
 
 /**
  * Renders the native `<adsgram-task>` web component (blockId format: `task-XXXX`)
- * with fast readiness detection, full-width off-opacity layout while fetching
- * (avoiding `sr-only` 1px collapse), and stable event listeners via ref so
- * parent re-renders never reset the loading state.
+ * with fast readiness detection, clean loading state whenever no task is ready,
+ * and stable event listeners via ref so parent re-renders never reset loading state.
  */
 export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   blockId,
@@ -29,6 +29,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 }) => {
   const ref = useRef<HTMLElement | null>(null);
   const goSlotRef = useRef<HTMLDivElement | null>(null);
+  const claimSlotRef = useRef<HTMLDivElement | null>(null);
   const doneSlotRef = useRef<HTMLDivElement | null>(null);
   const onRewardRef = useRef(onReward);
   onRewardRef.current = onReward;
@@ -38,14 +39,11 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   onAdLoadTimeoutRef.current = onAdLoadTimeout;
 
   const [status, setStatus] = useState<LoadStatus>('loading');
-  const [dnsBlocked, setDnsBlocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [waitingNextTask, setWaitingNextTask] = useState(false);
   const waitingNextTaskRef = useRef(false);
   waitingNextTaskRef.current = waitingNextTask;
-  const [nextTaskSeconds, setNextTaskSeconds] = useState(0);
   const [freshTaskBanner, setFreshTaskBanner] = useState(false);
-  const [autoRetrySeconds, setAutoRetrySeconds] = useState(0);
 
   const cleanBlockId = blockId.trim();
   const isValidBlock = /^task-\d+$/i.test(cleanBlockId);
@@ -53,8 +51,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
   const handleRetryLoad = () => {
     setWaitingNextTask(false);
-    setNextTaskSeconds(0);
-    setAutoRetrySeconds(0);
+    setFreshTaskBanner(false);
     if (typeof customElements === 'undefined' || !customElements.get('adsgram-task')) {
       void reloadAdsgramSdkScript().then(() => {
         setAttempt((prev) => prev + 1);
@@ -70,31 +67,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
     let disposed = false;
     setStatus('loading');
-    setDnsBlocked(false);
     setWaitingNextTask(false);
-    setNextTaskSeconds(0);
-    setAutoRetrySeconds(0);
-
-    const handleReward = () => {
-      onRewardRef.current();
-      if (!disposed) {
-        setFreshTaskBanner(false);
-        setWaitingNextTask(true);
-        setNextTaskSeconds(32);
-      }
-    };
-    const handleEmpty = () => {
-      if (disposed) return;
-      setWaitingNextTask(false);
-      setNextTaskSeconds(0);
-      setStatus('empty');
-      void checkAdGuardDnsBlock().then((res) => {
-        if (!disposed && res.blocked) {
-          setDnsBlocked(true);
-          onAdGuardDetectedRef.current?.();
-        }
-      });
-    };
 
     const hasRenderedContent = () => {
       const rect = el.getBoundingClientRect();
@@ -110,9 +83,57 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       return goH > 10 && doneH <= 2;
     };
 
-    const markReadyIfRendered = () => {
+    const isClaimSlotActive = () => {
+      const claimEl = claimSlotRef.current;
+      const doneEl = doneSlotRef.current;
+      if (!claimEl) return false;
+      const claimH = claimEl.getBoundingClientRect().height;
+      const doneH = doneEl ? doneEl.getBoundingClientRect().height : 0;
+      return claimH > 10 && doneH <= 2;
+    };
+
+    const isActionableTaskVisible = () =>
+      hasRenderedContent() && (isGoSlotActive() || isClaimSlotActive());
+
+    const handleReward = () => {
+      onRewardRef.current();
       if (disposed) return;
-      if (hasRenderedContent()) {
+      // Hide completed task and keep showing loading while Adsgram fetches the next task
+      setFreshTaskBanner(false);
+      setWaitingNextTask(true);
+      waitingNextTaskRef.current = true;
+      setStatus('loading');
+    };
+
+    const handleEmpty = () => {
+      if (disposed) return;
+      // Never show "no task found" — stay in loading unless AdGuard DNS is detected
+      setStatus('loading');
+      void checkAdGuardDnsBlock().then((res) => {
+        if (!disposed && res.blocked) {
+          waitingNextTaskRef.current = false;
+          setWaitingNextTask(false);
+          setStatus('dns_blocked');
+          onAdGuardDetectedRef.current?.();
+        }
+      });
+    };
+
+    const markReadyIfActive = () => {
+      if (disposed) return;
+      if (waitingNextTaskRef.current) {
+        if (isGoSlotActive()) {
+          waitingNextTaskRef.current = false;
+          setWaitingNextTask(false);
+          setStatus('ready');
+          setFreshTaskBanner(true);
+          window.setTimeout(() => {
+            if (!disposed) setFreshTaskBanner(false);
+          }, 3000);
+        }
+        return;
+      }
+      if (isActionableTaskVisible()) {
         setStatus('ready');
       }
     };
@@ -122,53 +143,40 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     el.addEventListener('onError', handleEmpty);
     el.addEventListener('onTooLongSession', handleEmpty);
 
-    const mutationObserver = new MutationObserver(markReadyIfRendered);
+    const mutationObserver = new MutationObserver(markReadyIfActive);
     mutationObserver.observe(el, { childList: true, subtree: true, attributes: true });
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(markReadyIfRendered);
+      resizeObserver = new ResizeObserver(markReadyIfActive);
       resizeObserver.observe(el);
     }
 
     if (typeof customElements !== 'undefined' && 'whenDefined' in customElements) {
       void customElements.whenDefined('adsgram-task').then(() => {
-        if (!disposed) markReadyIfRendered();
+        if (!disposed) markReadyIfActive();
       });
     }
 
-    // Immediate + fast polling so ready tasks reveal without delay and
-    // new tasks after completion are detected immediately.
-    markReadyIfRendered();
+    markReadyIfActive();
     const interval = window.setInterval(() => {
-      if (disposed) return;
-      markReadyIfRendered();
-      if (waitingNextTaskRef.current && isGoSlotActive()) {
-        waitingNextTaskRef.current = false;
-        setWaitingNextTask(false);
-        setNextTaskSeconds(0);
-        setFreshTaskBanner(true);
-        window.setTimeout(() => {
-          if (!disposed) setFreshTaskBanner(false);
-        }, 3000);
-      }
+      if (!disposed) markReadyIfActive();
     }, 250);
 
-    // Enforce 1.5-minute (90s) timeout if no banner renders
+    // After 5 minutes on initial load, check DNS or prompt exit/reopen while still showing loading
     const timeout = window.setTimeout(() => {
-      if (!disposed && !hasRenderedContent()) {
-        setStatus('empty');
+      if (!disposed && !waitingNextTaskRef.current && !isActionableTaskVisible()) {
         void checkAdGuardDnsBlock().then((res) => {
           if (disposed) return;
           if (res.blocked) {
-            setDnsBlocked(true);
+            setStatus('dns_blocked');
             onAdGuardDetectedRef.current?.();
-          } else {
+          } else if (attempt === 0) {
             onAdLoadTimeoutRef.current?.();
           }
         });
       }
-    }, 90_000);
+    }, ADSGRAM_LOAD_TIMEOUT_MS);
 
     return () => {
       disposed = true;
@@ -183,45 +191,9 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
     };
   }, [attempt, cleanBlockId, isTelegram, isValidBlock]);
 
-  // Countdown while Adsgram prepares the next task (~30s) after completing one
-  useEffect(() => {
-    if (!waitingNextTask) return;
-    const timer = window.setInterval(() => {
-      setNextTaskSeconds((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          // Fallback force-reload if the closed shadow DOM didn't switch to Go yet
-          setWaitingNextTask(false);
-          setAttempt((a) => a + 1);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [waitingNextTask]);
-
-  // Auto-retry in background if temporarily empty (not DNS blocked)
-  useEffect(() => {
-    if (status !== 'empty' || dnsBlocked || attempt >= 5) {
-      setAutoRetrySeconds(0);
-      return;
-    }
-    setAutoRetrySeconds(15);
-    const timer = window.setInterval(() => {
-      setAutoRetrySeconds((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          setAttempt((a) => a + 1);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [attempt, dnsBlocked, status]);
-
   if (!isValidBlock) return null;
+
+  const hideNativeTask = status !== 'ready' || waitingNextTask;
 
   return (
     <div className="leaf-card relative overflow-hidden p-4 sm:p-5">
@@ -238,7 +210,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       ) : (
         <div className="relative">
           {status === 'loading' && (
-            <div className="flex flex-col items-center justify-center py-4 text-center">
+            <div className="flex flex-col items-center justify-center py-6 text-center">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#E6F6EA] to-[#D1F2DC] text-[#15803D]">
                 <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2.3} />
               </div>
@@ -246,108 +218,41 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
                 নতুন টাস্ক লোড হচ্ছে...
               </p>
               <p className="mt-1 text-xs text-[#506C5B]">
-                সর্বোচ্চ ১.৫ মিনিটের মধ্যে টাস্ক লোড হবে, অনুগ্রহ করে অপেক্ষা করুন।
+                টাস্ক পাওয়া গেলে এখানেই দেখা যাবে, অনুগ্রহ করে অপেক্ষা করুন।
               </p>
-              <div className="mt-4 w-full space-y-2.5">
-                <div className="flex items-center gap-3 rounded-xl border border-[#DCECE0] bg-[#EFF7F1] p-3">
-                  <div className="h-11 w-11 shrink-0 animate-pulse rounded-xl bg-[#D2E8D6]" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-3 w-3/5 animate-pulse rounded-full bg-[#D2E8D6]" />
-                    <div className="h-2.5 w-2/5 animate-pulse rounded-full bg-[#DCECE0]" />
-                  </div>
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex h-9 w-[92px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A]/85 px-2 text-[11px] font-bold text-white cursor-wait"
-                  >
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Loading...
-                  </button>
-                </div>
-                <div className="flex items-center gap-3 rounded-xl border border-[#DCECE0] bg-[#EFF7F1]/80 p-3 opacity-80">
-                  <div className="h-11 w-11 shrink-0 animate-pulse rounded-xl bg-[#D2E8D6]" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-3 w-2/4 animate-pulse rounded-full bg-[#D2E8D6]" />
-                    <div className="h-2.5 w-1/3 animate-pulse rounded-full bg-[#DCECE0]" />
-                  </div>
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex h-9 w-[92px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A]/70 px-2 text-[11px] font-bold text-white cursor-wait"
-                  >
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Loading...
-                  </button>
-                </div>
-              </div>
             </div>
           )}
 
-          {status === 'empty' && (
+          {status === 'dns_blocked' && (
             <div className="flex flex-col items-center justify-center py-5 text-center">
-              {dnsBlocked ? (
-                <>
-                  <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FFF3E6] text-[#D97706] ring-1 ring-[#FCD9B6]">
-                    <ShieldAlert className="h-5 w-5" />
-                  </span>
-                  <p className="mt-2.5 text-sm font-extrabold text-[#92400E]">
-                    AdGuard / Private DNS চালু আছে!
-                  </p>
-                  <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#78350F]">
-                    অ্যাড ও টাস্ক লোড করতে ফোনের Settings থেকে AdGuard / Private DNS বন্ধ (Off) করুন।
-                  </p>
-                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-                    {onOpenAdGuardTutorial && (
-                      <button
-                        type="button"
-                        onClick={onOpenAdGuardTutorial}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#D97706] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#B45309]"
-                      >
-                        বন্ধ করার নিয়ম দেখুন
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleRetryLoad}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-4 text-xs font-semibold text-[#0C2316]"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Retry Load
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm font-bold text-[#0C2316]">এই মুহূর্তে নতুন টাস্ক পাওয়া যায়নি</p>
-                  <p className="mt-1 text-xs text-[#506C5B]">
-                    {autoRetrySeconds > 0
-                      ? `${autoRetrySeconds} সেকেন্ড পর রিফ্রেশ ছাড়াই অটো নতুন টাস্ক চেক করা হবে...`
-                      : 'কিছুক্ষণ পর আবার চেষ্টা করুন — নতুন টাস্ক এলেই এখানে দেখা যাবে।'}
-                  </p>
-                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleRetryLoad}
-                      className="leaf-btn-primary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-semibold"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Retry Load
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {status === 'ready' && waitingNextTask && (
-            <div className="mb-3 flex items-center justify-between gap-2.5 rounded-xl border border-[#BCE2C5] bg-[#EDF9F0] px-3 py-2.5 text-xs text-[#15803D]">
-              <div className="flex items-center gap-2 font-bold">
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                <span>টাস্ক সম্পন্ন! পরের টাস্ক অটো লোড হচ্ছে...</span>
-              </div>
-              <span className="shrink-0 rounded-lg bg-white px-2 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ring-1 ring-[#CBE6D0]">
-                {nextTaskSeconds}s
+              <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FFF3E6] text-[#D97706] ring-1 ring-[#FCD9B6]">
+                <ShieldAlert className="h-5 w-5" />
               </span>
+              <p className="mt-2.5 text-sm font-extrabold text-[#92400E]">
+                AdGuard / Private DNS চালু আছে!
+              </p>
+              <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#78350F]">
+                অ্যাড ও টাস্ক লোড করতে ফোনের Settings থেকে AdGuard / Private DNS বন্ধ (Off) করুন।
+              </p>
+              <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                {onOpenAdGuardTutorial && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdGuardTutorial}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#D97706] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#B45309]"
+                  >
+                    বন্ধ করার নিয়ম দেখুন
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRetryLoad}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-4 text-xs font-semibold text-[#0C2316]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry Load
+                </button>
+              </div>
             </div>
           )}
 
@@ -357,14 +262,12 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
             </div>
           )}
 
-          {/* Keep full width layout during load so custom element measures and reveals instantly */}
+          {/* Keep full width layout during load/next-check so custom element measures and swaps without remounting */}
           <div
             className={
-              status === 'ready'
-                ? `relative block w-full transition-opacity ${
-                    waitingNextTask ? 'pointer-events-none opacity-55' : 'opacity-100'
-                  }`
-                : 'pointer-events-none absolute inset-x-0 top-0 w-full opacity-0'
+              hideNativeTask
+                ? 'pointer-events-none absolute inset-x-0 top-0 w-full opacity-0'
+                : 'relative block w-full transition-opacity opacity-100'
             }
           >
             {React.createElement(
@@ -387,7 +290,11 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
               >
                 Go
               </div>,
-              <div slot="claim" className="leaf-sponsored-btn leaf-sponsored-btn-claim">
+              <div
+                ref={claimSlotRef}
+                slot="claim"
+                className="leaf-sponsored-btn leaf-sponsored-btn-claim"
+              >
                 Claim
               </div>,
               <div

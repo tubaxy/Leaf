@@ -33,7 +33,7 @@ export const AdLoadTimeoutModal: React.FC<AdLoadTimeoutModalProps> = ({
                 অ্যাড লোড হতে পারেনি
               </h2>
               <p className="text-[11px] font-semibold text-[#B91C1C]">
-                ১.৫ মিনিটের বেশি সময় ধরে লোড হচ্ছে
+                ৫ মিনিটের বেশি সময় ধরে লোড হচ্ছে
               </p>
             </div>
           </div>
@@ -48,7 +48,7 @@ export const AdLoadTimeoutModal: React.FC<AdLoadTimeoutModalProps> = ({
         </div>
 
         <div className="mt-3.5 rounded-2xl border border-[#FECACA] bg-[#FFF5F5] p-3.5 text-xs leading-relaxed text-[#7F1D1D]">
-          ১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে <b>অ্যাপস থেকে বের হয়ে আবার নতুন করে ঢুকুন</b>{' '}
+          ৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে <b>অ্যাপস থেকে বের হয়ে আবার নতুন করে ঢুকুন</b>{' '}
           (উপরে ✕ দিয়ে বন্ধ করে বট থেকে আবার “ইনকাম করুন” এ ক্লিক করুন) — তাহলে অ্যাড স্মুথলি চলে আসবে।
         </div>
 

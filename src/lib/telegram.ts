@@ -121,7 +121,7 @@ export function normalizeAdsgramVideoBlockId(blockId?: string | null): string {
   return '';
 }
 
-export const ADSGRAM_LOAD_TIMEOUT_MS = 90_000;
+export const ADSGRAM_LOAD_TIMEOUT_MS = 300_000;
 
 export function closeOrRestartMiniApp() {
   const tg = window.Telegram?.WebApp;
@@ -354,7 +354,7 @@ export async function tryShowAdsgramSdk(
         usedSdk: true,
         done: false,
         reason: 'timeout',
-        message: '১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+        message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
       };
     }
   }
@@ -381,14 +381,14 @@ export async function tryShowAdsgramSdk(
         usedSdk: true,
         done: false,
         reason: 'timeout',
-        message: '১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+        message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
       };
     }
 
     if (i > 0) {
       await new Promise((resolve) => window.setTimeout(resolve, 650));
     }
-    const res = await runSingleAdsgramAttempt(attempts[i], Math.min(35_000, remainingBudget));
+    const res = await runSingleAdsgramAttempt(attempts[i], remainingBudget);
     lastResult = res;
 
     if (res.done) {
@@ -405,7 +405,7 @@ export async function tryShowAdsgramSdk(
       usedSdk: true,
       done: false,
       reason: 'timeout',
-      message: '১.৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
+      message: '৫ মিনিটের মধ্যে অ্যাড লোড হয়নি। অনুগ্রহ করে অ্যাপ থেকে বের হয়ে আবার ঢুকুন।',
     };
   }
 
