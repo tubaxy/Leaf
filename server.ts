@@ -869,6 +869,14 @@ async function startServer() {
           req.body?.minWithdrawReferrals !== undefined
             ? Number(req.body.minWithdrawReferrals)
             : undefined,
+        adsgramBlockId:
+          typeof req.body?.adsgramBlockId === 'string' ? req.body.adsgramBlockId : undefined,
+        adsgramBlockId2:
+          typeof req.body?.adsgramBlockId2 === 'string' ? req.body.adsgramBlockId2 : undefined,
+        adsgramTaskBlockId:
+          typeof req.body?.adsgramTaskBlockId === 'string'
+            ? req.body.adsgramTaskBlockId
+            : undefined,
       });
       if (!result.ok) {
         res.status(400).json(result);

@@ -203,10 +203,11 @@ export default function App() {
         const blockId =
           normalizeAdsgramVideoBlockId(task.adsgramBlockId) ||
           normalizeAdsgramVideoBlockId(data?.adsgramBlockId);
+        const backupBlockId = normalizeAdsgramVideoBlockId(data?.adsgramBlockId2);
         setBusyTaskId(task.id);
         let sdkResult: Awaited<ReturnType<typeof tryShowAdsgramSdk>>;
         try {
-          sdkResult = await tryShowAdsgramSdk(blockId, data?.adsgramBlockId);
+          sdkResult = await tryShowAdsgramSdk(blockId, backupBlockId);
         } finally {
           setBusyTaskId(null);
         }

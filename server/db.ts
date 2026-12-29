@@ -282,6 +282,9 @@ const EMPTY_APP_SETTINGS: AppSettings = {
   globalNotice: '',
   autoPaymentPostsEnabled: true,
   minWithdrawReferrals: MIN_WITHDRAW_REFERRALS,
+  adsgramBlockId: '',
+  adsgramBlockId2: '',
+  adsgramTaskBlockId: '',
 };
 
 function sanitizeMinWithdrawReferrals(raw: unknown): number {
@@ -827,6 +830,9 @@ function loadLocalSettings(): AppSettings {
         parsed.minWithdrawReferrals !== undefined
           ? sanitizeMinWithdrawReferrals(parsed.minWithdrawReferrals)
           : MIN_WITHDRAW_REFERRALS,
+      adsgramBlockId: normalizeVideoBlockId(parsed.adsgramBlockId, ''),
+      adsgramBlockId2: normalizeVideoBlockId(parsed.adsgramBlockId2, ''),
+      adsgramTaskBlockId: normalizeTaskBlockId(parsed.adsgramTaskBlockId, ''),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
     };
   } catch {
@@ -874,6 +880,14 @@ export async function getAppSettings(): Promise<AppSettings> {
             data.min_withdraw_referrals !== undefined && data.min_withdraw_referrals !== null
               ? sanitizeMinWithdrawReferrals(data.min_withdraw_referrals)
               : local.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS,
+          adsgramBlockId:
+            normalizeVideoBlockId(data.adsgram_block_id, '') || local.adsgramBlockId || '',
+          adsgramBlockId2:
+            normalizeVideoBlockId(data.adsgram_block_id_2, '') || local.adsgramBlockId2 || '',
+          adsgramTaskBlockId:
+            normalizeTaskBlockId(data.adsgram_task_block_id, '') ||
+            local.adsgramTaskBlockId ||
+            '',
           updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
         };
       }
@@ -913,6 +927,43 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
     input.minWithdrawReferrals !== undefined
       ? sanitizeMinWithdrawReferrals(input.minWithdrawReferrals)
       : prevLocal.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS;
+
+  const rawAdsPrimary =
+    typeof input.adsgramBlockId === 'string'
+      ? input.adsgramBlockId.trim()
+      : prevLocal.adsgramBlockId || '';
+  const rawAdsBackup =
+    typeof input.adsgramBlockId2 === 'string'
+      ? input.adsgramBlockId2.trim()
+      : prevLocal.adsgramBlockId2 || '';
+  const rawAdsTask =
+    typeof input.adsgramTaskBlockId === 'string'
+      ? input.adsgramTaskBlockId.trim()
+      : prevLocal.adsgramTaskBlockId || '';
+
+  if (rawAdsPrimary && !normalizeVideoBlockId(rawAdsPrimary, '')) {
+    return {
+      ok: false,
+      error: 'Primary Adsgram Block ID must be numeric (e.g. 66932) or int-XXXX.',
+    };
+  }
+  if (rawAdsBackup && !normalizeVideoBlockId(rawAdsBackup, '')) {
+    return {
+      ok: false,
+      error: 'Backup Adsgram Block ID must be numeric (e.g. 66932) or int-XXXX.',
+    };
+  }
+  if (rawAdsTask && !normalizeTaskBlockId(rawAdsTask, '')) {
+    return {
+      ok: false,
+      error: 'Sponsored Task Block ID must be task-XXXX (e.g. task-66933).',
+    };
+  }
+
+  const adsgramBlockId = rawAdsPrimary ? normalizeVideoBlockId(rawAdsPrimary, '') : '';
+  const adsgramBlockId2 = rawAdsBackup ? normalizeVideoBlockId(rawAdsBackup, '') : '';
+  const adsgramTaskBlockId = rawAdsTask ? normalizeTaskBlockId(rawAdsTask, '') : '';
+
   const updatedAt = new Date().toISOString();
   const nextSettings: AppSettings = {
     supportUrl: support.value,
@@ -923,6 +974,9 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
     globalNotice,
     autoPaymentPostsEnabled,
     minWithdrawReferrals,
+    adsgramBlockId,
+    adsgramBlockId2,
+    adsgramTaskBlockId,
     updatedAt,
   };
 
@@ -942,6 +996,9 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
           global_notice: nextSettings.globalNotice,
           auto_payment_posts_enabled: nextSettings.autoPaymentPostsEnabled,
           min_withdraw_referrals: nextSettings.minWithdrawReferrals,
+          adsgram_block_id: nextSettings.adsgramBlockId,
+          adsgram_block_id_2: nextSettings.adsgramBlockId2,
+          adsgram_task_block_id: nextSettings.adsgramTaskBlockId,
           updated_at: updatedAt,
         },
         { onConflict: 'id' },
@@ -1278,18 +1335,19 @@ async function notifyReferrerOnTelegram(
 }
 
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
+  const settings = await getAppSettings();
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
   const miniAppShortName =
     (process.env.TELEGRAM_MINI_APP_NAME || 'onx').replace(/^\/+|\/+$/g, '') || 'onx';
-  const adsgramBlockId = normalizeVideoBlockId(
-    process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID,
-    '66932',
-  );
-  const adsgramBlockId2 = normalizeVideoBlockId(process.env.ADSGRAM_BLOCK_ID_2, adsgramBlockId);
-  const adsgramTaskBlockId = normalizeTaskBlockId(
-    process.env.ADSGRAM_TASK_BLOCK_ID,
-    'task-66933',
-  );
+  const adsgramBlockId =
+    normalizeVideoBlockId(settings.adsgramBlockId, '') ||
+    normalizeVideoBlockId(process.env.ADSGRAM_BLOCK_ID || process.env.VITE_ADSGRAM_BLOCK_ID, '66932');
+  const adsgramBlockId2 =
+    normalizeVideoBlockId(settings.adsgramBlockId2, '') ||
+    normalizeVideoBlockId(process.env.ADSGRAM_BLOCK_ID_2, adsgramBlockId);
+  const adsgramTaskBlockId =
+    normalizeTaskBlockId(settings.adsgramTaskBlockId, '') ||
+    normalizeTaskBlockId(process.env.ADSGRAM_TASK_BLOCK_ID, 'task-66933');
   let referralJustApplied = false;
   let referralCancelled = false;
   const rawReferralCode = (input.referralCode?.trim() || '').replace(/^ref_/i, '');
@@ -1528,12 +1586,16 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         actionUrl: t.action_url ? String(t.action_url) : null,
         adsgramBlockId:
           id === 'sponsored-task-1'
-            ? normalizeTaskBlockId(t.adsgram_block_id, adsgramTaskBlockId)
+            ? settings.adsgramTaskBlockId
+              ? adsgramTaskBlockId
+              : normalizeTaskBlockId(t.adsgram_block_id, adsgramTaskBlockId)
             : t.category === 'adsgram'
-              ? normalizeVideoBlockId(
-                  t.adsgram_block_id,
-                  id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId,
-                )
+              ? settings.adsgramBlockId && id === 'adsgram-reward-1'
+                ? adsgramBlockId
+                : normalizeVideoBlockId(
+                    t.adsgram_block_id,
+                    id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId,
+                  )
               : null,
       };
     });
@@ -1565,7 +1627,6 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       createdAt: String(w.created_at),
     }));
 
-    const settings = await getAppSettings();
     const birdState = getBirdStateForUser(user.telegramId);
     return {
       user,
@@ -1576,6 +1637,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       botUsername,
       miniAppShortName,
       adsgramBlockId,
+      adsgramBlockId2,
       adsgramTaskBlockId,
       referralBonusBdt: REFERRAL_BONUS_BDT,
       referralJustApplied,
@@ -1709,12 +1771,16 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
         actionUrl: t.actionUrl,
         adsgramBlockId:
           t.id === 'sponsored-task-1'
-            ? normalizeTaskBlockId(t.adsgramBlockId, adsgramTaskBlockId)
+            ? settings.adsgramTaskBlockId
+              ? adsgramTaskBlockId
+              : normalizeTaskBlockId(t.adsgramBlockId, adsgramTaskBlockId)
             : t.category === 'adsgram'
-              ? normalizeVideoBlockId(
-                  t.adsgramBlockId,
-                  t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId,
-                )
+              ? settings.adsgramBlockId && t.id === 'adsgram-reward-1'
+                ? adsgramBlockId
+                : normalizeVideoBlockId(
+                    t.adsgramBlockId,
+                    t.id === 'adsgram-reward-2' ? adsgramBlockId2 : adsgramBlockId,
+                  )
               : null,
       };
     });
@@ -1749,7 +1815,6 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       createdAt,
     }));
 
-  const settings = await getAppSettings();
   const birdState = getBirdStateForUser(user.telegramId);
   return {
     user,
@@ -1760,6 +1825,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     botUsername,
     miniAppShortName,
     adsgramBlockId,
+    adsgramBlockId2,
     adsgramTaskBlockId,
     referralBonusBdt: REFERRAL_BONUS_BDT,
     referralJustApplied,
@@ -3462,12 +3528,17 @@ export async function triggerAdminBroadcast(input: {
   const includeMiniAppButton = input.includeMiniAppButton !== false;
   const includeBanned = input.includeBanned === true;
 
+  const normalizedMessage = rawMessage.replace(/\r\n/g, '\n');
+  const firstBreakIdx = normalizedMessage.indexOf('\n');
+  const firstLine =
+    firstBreakIdx === -1 ? normalizedMessage : normalizedMessage.slice(0, firstBreakIdx);
+  const remainingLines =
+    firstBreakIdx === -1 ? '' : normalizedMessage.slice(firstBreakIdx + 1);
+
   const htmlText =
-    `📢 <b>Leaf | তরু — অফিসিয়াল আপডেট</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `${escapeTelegramHtml(rawMessage)}\n\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `🍃 <i>প্রতিদিন নিয়মিত অ্যাড ও টাস্ক করে সহজেই আয় করুন!</i>`;
+    remainingLines.trim().length > 0
+      ? `<b>${escapeTelegramHtml(firstLine)}</b>\n${escapeTelegramHtml(remainingLines)}`
+      : `<b>${escapeTelegramHtml(firstLine)}</b>`;
 
   const replyMarkup = buildBroadcastReplyMarkup({
     includeMiniAppButton,

@@ -93,6 +93,9 @@ export interface AppSettings {
   globalNotice: string;
   autoPaymentPostsEnabled?: boolean;
   minWithdrawReferrals?: number;
+  adsgramBlockId?: string;
+  adsgramBlockId2?: string;
+  adsgramTaskBlockId?: string;
   updatedAt?: string;
 }
 
@@ -126,6 +129,7 @@ export interface AppBootstrapPayload {
   botUsername: string;
   miniAppShortName: string;
   adsgramBlockId: string;
+  adsgramBlockId2: string;
   adsgramTaskBlockId: string;
   referralBonusBdt: number;
   referralJustApplied?: boolean;

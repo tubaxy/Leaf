@@ -119,6 +119,9 @@ export default function AdminPanel() {
     globalNotice: '',
     autoPaymentPostsEnabled: true,
     minWithdrawReferrals: MIN_WITHDRAW_REFERRALS,
+    adsgramBlockId: '',
+    adsgramBlockId2: '',
+    adsgramTaskBlockId: '',
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingGroupPost, setTestingGroupPost] = useState(false);
@@ -217,6 +220,9 @@ export default function AdminPanel() {
               typeof json.settings.minWithdrawReferrals === 'number'
                 ? json.settings.minWithdrawReferrals
                 : MIN_WITHDRAW_REFERRALS,
+            adsgramBlockId: json.settings.adsgramBlockId || '',
+            adsgramBlockId2: json.settings.adsgramBlockId2 || '',
+            adsgramTaskBlockId: json.settings.adsgramTaskBlockId || '',
           });
         }
       } catch {
@@ -280,6 +286,9 @@ export default function AdminPanel() {
                     typeof ovJson.settings.minWithdrawReferrals === 'number'
                       ? ovJson.settings.minWithdrawReferrals
                       : MIN_WITHDRAW_REFERRALS,
+                  adsgramBlockId: ovJson.settings.adsgramBlockId || '',
+                  adsgramBlockId2: ovJson.settings.adsgramBlockId2 || '',
+                  adsgramTaskBlockId: ovJson.settings.adsgramTaskBlockId || '',
                 });
               }
             }
@@ -509,6 +518,13 @@ export default function AdminPanel() {
             typeof json.settings.autoPaymentPostsEnabled === 'boolean'
               ? json.settings.autoPaymentPostsEnabled
               : true,
+          minWithdrawReferrals:
+            typeof json.settings.minWithdrawReferrals === 'number'
+              ? json.settings.minWithdrawReferrals
+              : MIN_WITHDRAW_REFERRALS,
+          adsgramBlockId: json.settings.adsgramBlockId || '',
+          adsgramBlockId2: json.settings.adsgramBlockId2 || '',
+          adsgramTaskBlockId: json.settings.adsgramTaskBlockId || '',
         });
         setOverview((prev) => (prev ? { ...prev, settings: json.settings } : prev));
       }
@@ -2060,9 +2076,12 @@ export default function AdminPanel() {
                   maxLength={3500}
                   value={broadcastMessage}
                   onChange={(e) => setBroadcastMessage(e.target.value)}
-                  placeholder="উদাহরণ: 🎉 আজকে নতুন টাস্ক যোগ হয়েছে! এখনই অ্যাপ ওপেন করে বোনাস ক্লেইম করুন।"
+                  placeholder="উদাহরণ: 🎉 আজকে নতুন টাস্ক যোগ হয়েছে!&#10;এখনই অ্যাপ ওপেন করে বোনাস ক্লেইম করুন।"
                   className="w-full rounded-xl border border-[#CBE6D0] bg-white p-3.5 text-sm leading-relaxed text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
                 />
+                <p className="mt-1 text-[11px] text-[#506C5B]">
+                  মেসেজের প্রথম লাইনটি অটোমেটিক <b>Bold</b> আকারে পাঠানো হবে।
+                </p>
               </div>
 
               <div className="flex items-start justify-between gap-4 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5">
@@ -2127,18 +2146,25 @@ export default function AdminPanel() {
                 </div>
               </div>
 
-              {broadcastMessage.trim() && (
-                <div className="rounded-2xl border border-[#CBE6D0] bg-[#ECF8EE]/60 p-3.5">
-                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#506C5B]">
-                    Telegram Chat Preview
-                  </p>
-                  <div className="rounded-xl border border-[#D2E8D6] bg-white p-3 text-xs leading-relaxed text-[#0C2316]">
-                    <p className="font-bold">📢 Leaf | তরু — ঘোষণা</p>
-                    <p className="my-1 text-[#7D9485]">━━━━━━━━━━━━━━━━━━━━</p>
-                    <p className="whitespace-pre-wrap break-words">{broadcastMessage.trim()}</p>
+              {broadcastMessage.trim() && (() => {
+                const normalized = broadcastMessage.trim().replace(/\r\n/g, '\n');
+                const idx = normalized.indexOf('\n');
+                const firstLine = idx === -1 ? normalized : normalized.slice(0, idx);
+                const rest = idx === -1 ? '' : normalized.slice(idx + 1);
+                return (
+                  <div className="rounded-2xl border border-[#CBE6D0] bg-[#ECF8EE]/60 p-3.5">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#506C5B]">
+                      Telegram Chat Preview
+                    </p>
+                    <div className="rounded-xl border border-[#D2E8D6] bg-white p-3 text-xs leading-relaxed text-[#0C2316]">
+                      <p className="whitespace-pre-wrap break-words font-bold">{firstLine}</p>
+                      {rest.trim().length > 0 && (
+                        <p className="whitespace-pre-wrap break-words">{rest}</p>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div className="flex flex-col gap-3 rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-3.5 sm:flex-row sm:items-end">
                 <div className="flex-1">
@@ -2756,6 +2782,87 @@ export default function AdminPanel() {
                     }`}
                   />
                 </button>
+              </div>
+
+              {/* Adsgram Block IDs Configuration */}
+              <div className="rounded-2xl border border-[#DCECE0] bg-[#F4FAF5] p-4">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#DCFCE7] text-[#15803D]">
+                    <Tv className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-xs font-extrabold text-[#0C2316]">
+                      Adsgram Ad Block IDs (অ্যাড সেটআপ)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#506C5B]">
+                      প্রাইমারি ব্লকে অ্যাড না থাকলে অটোমেটিক রিট্রাই ও ব্যাকআপ ব্লক থেকে অ্যাড চালু হবে। ফাঁকা রাখলে সার্ভারের ডিফল্ট (.env) আইডি ব্যবহার হবে।
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="setting-ads-primary"
+                      className="mb-1 block text-[11px] font-bold text-[#0C2316]"
+                    >
+                      Primary Video Block ID
+                    </label>
+                    <input
+                      id="setting-ads-primary"
+                      type="text"
+                      value={settingsForm.adsgramBlockId || ''}
+                      onChange={(e) =>
+                        setSettingsForm((prev) => ({ ...prev, adsgramBlockId: e.target.value }))
+                      }
+                      placeholder="e.g. 66932"
+                      className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 font-mono text-xs font-semibold text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="setting-ads-backup"
+                      className="mb-1 block text-[11px] font-bold text-[#0C2316]"
+                    >
+                      Backup / Fallback Block ID
+                    </label>
+                    <input
+                      id="setting-ads-backup"
+                      type="text"
+                      value={settingsForm.adsgramBlockId2 || ''}
+                      onChange={(e) =>
+                        setSettingsForm((prev) => ({ ...prev, adsgramBlockId2: e.target.value }))
+                      }
+                      placeholder="e.g. int-12345 বা 2nd ID"
+                      className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 font-mono text-xs font-semibold text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="setting-ads-task"
+                      className="mb-1 block text-[11px] font-bold text-[#0C2316]"
+                    >
+                      Sponsored Task Block ID
+                    </label>
+                    <input
+                      id="setting-ads-task"
+                      type="text"
+                      value={settingsForm.adsgramTaskBlockId || ''}
+                      onChange={(e) =>
+                        setSettingsForm((prev) => ({
+                          ...prev,
+                          adsgramTaskBlockId: e.target.value,
+                        }))
+                      }
+                      placeholder="e.g. task-66933"
+                      className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-white px-3 font-mono text-xs font-semibold text-[#0C2316] outline-none focus:border-[#15803D] focus:ring-2 focus:ring-[#15803D]/15"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-2.5 rounded-xl border border-[#DCECE0] bg-white px-3 py-2 text-[11px] leading-relaxed text-[#506C5B]">
+                  <b>গুরুত্বপূর্ণ:</b> <span className="font-mono text-[#0C2316]">partner.adsgram.ai</span> ড্যাশবোর্ডে আপনার অ্যাপের URL অবশ্যই <span className="font-mono text-[#15803D]">https://taskwallet.online</span> ও বট আইডি সঠিক আছে কিনা এবং ব্লক স্ট্যাটাস <b>Active</b> আছে কিনা চেক করুন। লো-ফিল এড়াতে একটি Rewarded ও একটি Interstitial (<span className="font-mono text-[#0C2316]">int-...</span>) ব্যাকআপ ব্লক রাখলে সবচেয়ে ভালো ফল পাওয়া যায়।
+                </div>
               </div>
 
               <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
