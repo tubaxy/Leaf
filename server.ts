@@ -249,7 +249,7 @@ function resolveRequestIdentity(req: Request) {
   if (extracted.user && extracted.verified) {
     const queryRef = typeof req.query.ref === 'string' ? req.query.ref.trim() : undefined;
     const rawRef = extracted.startParam || queryRef;
-    const refCode = rawRef?.startsWith('ref_') ? rawRef.slice(4) : rawRef;
+    const refCode = rawRef ? rawRef.replace(/^ref_/i, '').trim() || undefined : undefined;
     const safeAvatarUrl =
       typeof extracted.user.photo_url === 'string' && extracted.user.photo_url.startsWith('https://')
         ? extracted.user.photo_url.slice(0, 512)
@@ -606,7 +606,14 @@ async function startServer() {
           });
         } else if (text.startsWith('/start') && from) {
           const parts = text.split(/\s+/);
-          const refParam = parts[1]?.startsWith('ref_') ? parts[1].slice(4) : undefined;
+          const rawStartArg = (parts[1] || '').trim();
+          const normalizedRefArg = rawStartArg
+            ? rawStartArg.replace(/^ref_/i, '').trim()
+            : '';
+          const refParam =
+            normalizedRefArg && /^[a-zA-Z0-9_-]{3,32}$/.test(normalizedRefArg)
+              ? normalizedRefArg
+              : undefined;
           if (refParam) {
             savePendingReferral(from.id, refParam);
           }

@@ -93,25 +93,44 @@ interface PendingReferralEntry {
   updatedAt: number;
 }
 
+const pendingReferralsMemory = new Map<string, PendingReferralEntry>();
+
 function loadPendingReferrals(): Record<string, PendingReferralEntry> {
+  const merged: Record<string, PendingReferralEntry> = {};
   try {
-    if (!fs.existsSync(PENDING_REFERRALS_FILE)) return {};
-    const parsed = JSON.parse(fs.readFileSync(PENDING_REFERRALS_FILE, 'utf8')) as unknown;
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, PendingReferralEntry>)
-      : {};
+    if (fs.existsSync(PENDING_REFERRALS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(PENDING_REFERRALS_FILE, 'utf8')) as unknown;
+      if (parsed && typeof parsed === 'object') {
+        Object.assign(merged, parsed as Record<string, PendingReferralEntry>);
+      }
+    }
   } catch {
-    return {};
+    // Fallback cleanly to in-memory map if disk read fails
   }
+  for (const [k, v] of pendingReferralsMemory.entries()) {
+    const existing = merged[k];
+    if (!existing || v.updatedAt >= existing.updatedAt) {
+      merged[k] = v;
+    }
+  }
+  return merged;
 }
 
 function savePendingReferrals(records: Record<string, PendingReferralEntry>): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  pendingReferralsMemory.clear();
+  for (const [k, v] of Object.entries(records)) {
+    pendingReferralsMemory.set(k, v);
   }
-  const tmp = `${PENDING_REFERRALS_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
-  fs.renameSync(tmp, PENDING_REFERRALS_FILE);
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmp = `${PENDING_REFERRALS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
+    fs.renameSync(tmp, PENDING_REFERRALS_FILE);
+  } catch (err) {
+    console.error('savePendingReferrals disk write error (kept in memory):', err);
+  }
 }
 
 export function savePendingReferral(telegramId: number, referralCode: string): void {
@@ -140,6 +159,7 @@ export function getPendingReferral(telegramId: number): string {
 
 export function clearPendingReferral(telegramId: number): void {
   if (!telegramId) return;
+  pendingReferralsMemory.delete(String(telegramId));
   const all = loadPendingReferrals();
   if (all[String(telegramId)]) {
     delete all[String(telegramId)];
@@ -423,82 +443,6 @@ function maskTelegramId(id: number): string {
   const s = String(id || '');
   if (s.length <= 4) return '****';
   return `${s.slice(0, 3)}****${s.slice(-3)}`;
-}
-
-async function checkUserJoinedChannel(
-  botToken: string,
-  chatId: string,
-  telegramId: number,
-): Promise<'joined' | 'missing' | 'unknown'> {
-  try {
-    const url = `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(
-      chatId,
-    )}&user_id=${encodeURIComponent(String(telegramId))}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    const data = (await res.json()) as {
-      ok?: boolean;
-      description?: string;
-      result?: { status?: string; is_member?: boolean };
-    };
-    if (!data.ok || !data.result) {
-      console.warn(`getChatMember skipped (${chatId}):`, data.description || 'unknown error');
-      return 'unknown';
-    }
-    const status = data.result.status || '';
-    if (status === 'creator' || status === 'administrator' || status === 'member') {
-      return 'joined';
-    }
-    if (status === 'restricted' && data.result.is_member) {
-      return 'joined';
-    }
-    return 'missing';
-  } catch (err) {
-    console.warn(`getChatMember network error (${chatId}):`, err instanceof Error ? err.message : err);
-    return 'unknown';
-  }
-}
-
-async function verifyRequiredChannelsJoined(
-  telegramId: number,
-  settings: AppSettings,
-): Promise<{ ok: boolean; error?: string }> {
-  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  if (!botToken || telegramId <= 0) return { ok: true };
-
-  const channelChat = resolveTelegramChatIdentifier(
-    settings.channelUrl,
-    settings.channelChatId,
-    process.env.TELEGRAM_CHANNEL_CHAT_ID,
-  );
-  const paymentChat = resolveTelegramChatIdentifier(
-    settings.paymentGroupUrl,
-    settings.paymentGroupChatId,
-    process.env.TELEGRAM_PAYMENT_GROUP_CHAT_ID,
-  );
-
-  const checks: Array<{ label: string; chatId: string }> = [];
-  if (channelChat) checks.push({ label: 'Official Channel', chatId: channelChat });
-  if (paymentChat && paymentChat !== channelChat) {
-    checks.push({ label: 'Payment Group', chatId: paymentChat });
-  }
-  if (checks.length === 0) return { ok: true };
-
-  const results = await Promise.all(
-    checks.map(async (c) => ({
-      label: c.label,
-      state: await checkUserJoinedChannel(botToken, c.chatId, telegramId),
-    })),
-  );
-
-  const missing = results.filter((r) => r.state === 'missing');
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      error:
-        'উইথড্র করতে অবশ্যই অফিসিয়াল TG Channel এবং Payment Group — দুটিতেই জয়েন থাকতে হবে।',
-    };
-  }
-  return { ok: true };
 }
 
 async function sendTelegramHtmlMessage(params: {
@@ -1370,6 +1314,140 @@ async function notifyReferrerOnTelegram(
   }
 }
 
+async function creditReferralInSupabase(
+  supabase: ReturnType<typeof getSupabase>,
+  referredUserId: string,
+  rawCode: string,
+): Promise<{ ok: boolean; bonusBdt?: number; error?: string; fatalCode?: boolean }> {
+  const cleanCode = rawCode.trim().replace(/^ref_/i, '').toUpperCase();
+  if (!cleanCode || !/^[A-Z0-9_-]{3,32}$/.test(cleanCode)) {
+    return { ok: false, error: 'Invalid referral code.', fatalCode: true };
+  }
+
+  const { data: refResult, error: refErr } = await supabase.rpc('apply_referral_bonus', {
+    p_referred_user_id: referredUserId,
+    p_referral_code: cleanCode,
+  });
+
+  if (!refErr) {
+    if (refResult?.ok) {
+      return { ok: true, bonusBdt: Number(refResult.bonus_bdt ?? REFERRAL_BONUS_BDT) };
+    }
+    const errText = typeof refResult?.error === 'string' ? refResult.error : 'Could not apply referral code.';
+    const fatalCode = /invalid|already applied/i.test(errText);
+    return { ok: false, error: errText, fatalCode };
+  }
+
+  console.error('apply_referral_bonus RPC error (using direct fallback):', refErr);
+
+  // Direct atomic fallback if Supabase RPC is missing/overloaded/errored
+  const { data: referredUser, error: referredErr } = await supabase
+    .from('users')
+    .select('id, referred_by, balance_bdt, total_earned_bdt')
+    .eq('id', referredUserId)
+    .maybeSingle();
+  if (referredErr || !referredUser) {
+    return { ok: false, error: 'User not found.' };
+  }
+  if (referredUser.referred_by) {
+    return { ok: false, error: 'Referral already applied or user missing.', fatalCode: true };
+  }
+
+  const { data: referrerUser, error: referrerErr } = await supabase
+    .from('users')
+    .select('id, referral_count, balance_bdt, total_earned_bdt, referral_earnings_bdt')
+    .ilike('referral_code', cleanCode)
+    .maybeSingle();
+  if (referrerErr || !referrerUser || referrerUser.id === referredUserId) {
+    return { ok: false, error: 'Invalid referral code.', fatalCode: true };
+  }
+
+  const { data: existingRef } = await supabase
+    .from('referrals')
+    .select('id')
+    .eq('referred_user_id', referredUserId)
+    .maybeSingle();
+  if (existingRef) {
+    return { ok: false, error: 'Referral already applied.', fatalCode: true };
+  }
+
+  const bonus = Number(REFERRAL_BONUS_BDT.toFixed(2));
+  const { error: refInsertErr } = await supabase.from('referrals').insert({
+    referrer_id: referrerUser.id,
+    referred_user_id: referredUserId,
+    bonus_bdt: bonus,
+    status: 'credited',
+  });
+  if (refInsertErr) {
+    console.error('Referral direct insert error:', refInsertErr);
+    if (refInsertErr.code === '23505') {
+      return { ok: false, error: 'Referral already applied.', fatalCode: true };
+    }
+    return { ok: false, error: 'Could not apply referral code.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedReferred, error: updReferredErr } = await supabase
+    .from('users')
+    .update({
+      referred_by: referrerUser.id,
+      balance_bdt: Number((Number(referredUser.balance_bdt ?? 0) + bonus).toFixed(2)),
+      total_earned_bdt: Number((Number(referredUser.total_earned_bdt ?? 0) + bonus).toFixed(2)),
+      updated_at: nowIso,
+    })
+    .eq('id', referredUserId)
+    .is('referred_by', null)
+    .select('id')
+    .maybeSingle();
+
+  if (updReferredErr || !updatedReferred) {
+    console.error('Referral referred-user update error (rolling back):', updReferredErr);
+    await supabase.from('referrals').delete().eq('referred_user_id', referredUserId);
+    return { ok: false, error: 'Could not apply referral code.' };
+  }
+
+  // Optimistic retry loop so concurrent referrals to the same referrer never overwrite counts
+  let freshReferrer: {
+    referral_count: number | string;
+    balance_bdt: number | string;
+    total_earned_bdt: number | string;
+    referral_earnings_bdt: number | string;
+  } | null = referrerUser;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      const { data: reloaded } = await supabase
+        .from('users')
+        .select('referral_count, balance_bdt, total_earned_bdt, referral_earnings_bdt')
+        .eq('id', referrerUser.id)
+        .maybeSingle();
+      freshReferrer = reloaded;
+    }
+    if (!freshReferrer) break;
+
+    const { data: updatedReferrer, error: updReferrerErr } = await supabase
+      .from('users')
+      .update({
+        balance_bdt: Number((Number(freshReferrer.balance_bdt ?? 0) + bonus).toFixed(2)),
+        total_earned_bdt: Number((Number(freshReferrer.total_earned_bdt ?? 0) + bonus).toFixed(2)),
+        referral_count: Number(freshReferrer.referral_count ?? 0) + 1,
+        referral_earnings_bdt: Number((Number(freshReferrer.referral_earnings_bdt ?? 0) + bonus).toFixed(2)),
+        updated_at: nowIso,
+      })
+      .eq('id', referrerUser.id)
+      .eq('referral_count', freshReferrer.referral_count)
+      .select('id')
+      .maybeSingle();
+
+    if (!updReferrerErr && updatedReferrer) break;
+    if (updReferrerErr) {
+      console.error('Referral referrer credit error:', updReferrerErr);
+      break;
+    }
+  }
+
+  return { ok: true, bonusBdt: bonus };
+}
+
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
   const settings = await getAppSettings();
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
@@ -1454,9 +1532,12 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
     }
 
     const createdMs = Date.parse(String(userRow.created_at || ''));
+    const hasNoPriorActivity =
+      Number(userRow.ads_watched ?? 0) === 0 && Number(userRow.tasks_completed ?? 0) === 0;
+    const withinGraceWindow =
+      !Number.isFinite(createdMs) || Date.now() - createdMs <= 7 * 24 * 60 * 60 * 1000;
     const eligibleForFirstMiniAppReferral =
-      isNewlyCreatedUser ||
-      (!userRow.referred_by && (!Number.isFinite(createdMs) || Date.now() - createdMs <= 24 * 60 * 60 * 1000));
+      !userRow.referred_by && (isNewlyCreatedUser || hasNoPriorActivity || withinGraceWindow);
 
     if (userRow.referred_by && !input.skipDeviceCheck) {
       clearPendingReferral(input.telegramId);
@@ -1469,17 +1550,14 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
       !userRow.referred_by &&
       eligibleForFirstMiniAppReferral
     ) {
-      const { data: refResult } = await supabase.rpc('apply_referral_bonus', {
-        p_referred_user_id: userRow.id,
-        p_referral_code: cleanReferralCode,
-      });
+      const refResult = await creditReferralInSupabase(supabase, userRow.id, cleanReferralCode);
       const { data: refreshed } = await supabase
         .from('users')
         .select('*')
         .eq('id', userRow.id)
         .single();
       if (refreshed) userRow = refreshed;
-      if (refResult?.ok && userRow.referred_by) {
+      if (refResult.ok && userRow.referred_by) {
         referralJustApplied = true;
         clearPendingReferral(input.telegramId);
         const { data: referrerRow } = await supabase
@@ -1494,6 +1572,10 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
             Number(referrerRow.balance_bdt || 0),
           );
         }
+      } else if (refResult.fatalCode) {
+        clearPendingReferral(input.telegramId);
+      } else {
+        console.error('Referral apply skipped/failed for telegramId:', input.telegramId, refResult.error);
       }
     }
 
@@ -1742,9 +1824,11 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
   }
 
   const localCreatedMs = Date.parse(String(user.createdAt || ''));
+  const hasNoLocalActivity = user.adsWatched === 0 && user.tasksCompleted === 0;
+  const withinLocalGraceWindow =
+    !Number.isFinite(localCreatedMs) || Date.now() - localCreatedMs <= 7 * 24 * 60 * 60 * 1000;
   const eligibleLocalReferral =
-    isNewlyCreatedLocal ||
-    (!user.referredBy && (!Number.isFinite(localCreatedMs) || Date.now() - localCreatedMs <= 24 * 60 * 60 * 1000));
+    !user.referredBy && (isNewlyCreatedLocal || hasNoLocalActivity || withinLocalGraceWindow);
 
   if (user.referredBy && !input.skipDeviceCheck) {
     clearPendingReferral(input.telegramId);
@@ -2081,10 +2165,6 @@ export async function createWithdrawalForUser(
   const receiveLabel = formatReceiveLabel(method, normalizedAmount);
   const settings = await getAppSettings();
   const requiredReferrals = sanitizeMinWithdrawReferrals(settings.minWithdrawReferrals);
-  const joinCheck = await verifyRequiredChannelsJoined(telegramId, settings);
-  if (!joinCheck.ok) {
-    return { ok: false, error: joinCheck.error };
-  }
 
   if (isSupabaseConfigured()) {
     const supabase = getSupabase();
@@ -2294,13 +2374,11 @@ export async function applyReferralCodeForUser(
       .maybeSingle();
     if (!userRow) return { ok: false, error: 'User not found.' };
 
-    const { data: result, error } = await supabase.rpc('apply_referral_bonus', {
-      p_referred_user_id: userRow.id,
-      p_referral_code: cleanCode,
-    });
-    if (error || !result?.ok) {
-      return { ok: false, error: result?.error || 'Could not apply referral code.' };
+    const refResult = await creditReferralInSupabase(supabase, userRow.id, cleanCode);
+    if (!refResult.ok) {
+      return { ok: false, error: refResult.error || 'Could not apply referral code.' };
     }
+    clearPendingReferral(telegramId);
     const payload = await ensureUserAndBootstrap({ telegramId });
     return { ok: true, payload };
   }

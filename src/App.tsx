@@ -103,9 +103,12 @@ export default function App() {
   useEffect(() => {
     initTelegramWebApp();
     const params = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const refParam =
       params.get('ref') ||
       params.get('tgWebAppStartParam') ||
+      hashParams.get('tgWebAppStartParam') ||
+      hashParams.get('ref') ||
       getTelegramStartParam() ||
       undefined;
 
