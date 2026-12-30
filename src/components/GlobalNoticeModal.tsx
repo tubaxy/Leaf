@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, X } from 'lucide-react';
+import { Bell, PlayCircle, X } from 'lucide-react';
+import { openExternalLink, triggerHaptic } from '../lib/telegram.ts';
 
 interface GlobalNoticeModalProps {
   notice?: string;
@@ -7,6 +8,7 @@ interface GlobalNoticeModalProps {
 
 const STORAGE_KEY = 'leaf_global_notice_seen_v1';
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+const HOW_TO_WORK_VIDEO_URL = 'https://t.me/leaftaru/85';
 
 interface StoredNoticeState {
   text: string;
@@ -93,8 +95,20 @@ export const GlobalNoticeModal: React.FC<GlobalNoticeModalProps> = ({ notice }) 
 
         <button
           type="button"
+          onClick={() => {
+            triggerHaptic('light');
+            openExternalLink(HOW_TO_WORK_VIDEO_URL);
+          }}
+          className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#BFE3C8] bg-[#EFFAF2] px-4 text-sm font-bold text-[#15803D] transition-colors hover:bg-[#E1F5E7] active:scale-[0.985]"
+        >
+          <PlayCircle className="h-4.5 w-4.5 shrink-0" strokeWidth={2.2} />
+          কীভাবে কাজ করবেন? ভিডিও দেখুন
+        </button>
+
+        <button
+          type="button"
           onClick={handleClose}
-          className="leaf-btn-primary mt-4 flex min-h-[44px] w-full items-center justify-center rounded-xl text-sm font-bold"
+          className="leaf-btn-primary mt-2.5 flex min-h-[44px] w-full items-center justify-center rounded-xl text-sm font-bold"
         >
           ঠিক আছে
         </button>

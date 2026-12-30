@@ -627,6 +627,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
       )}
+
+      {/* 5. How to Work Video CTA */}
+      <button
+        type="button"
+        onClick={() => {
+          triggerHaptic('light');
+          openExternalLink('https://t.me/leaftaru/85');
+        }}
+        className="leaf-card leaf-card-interactive flex w-full items-center justify-between gap-3 border-[#BFE3C8] bg-gradient-to-r from-[#F0FDF4] via-[#FFFFFF] to-[#ECFDF5] px-4 py-3.5 text-left"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#16A34A] to-[#0D9488] text-white shadow-[0_6px_14px_-6px_rgba(21,128,61,0.55)]">
+            <Play className="h-4.5 w-4.5" strokeWidth={2.3} />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-extrabold text-[#0C2316]">
+              কীভাবে কাজ করবেন?
+            </div>
+            <div className="truncate text-[11px] font-medium text-[#506C5B]">
+              সম্পূর্ণ নিয়ম জানতে ভিডিও দেখুন
+            </div>
+          </div>
+        </div>
+        <span className="leaf-btn-primary shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold">
+          ভিডিও দেখুন
+        </span>
+      </button>
     </div>
   );
 };

@@ -8,6 +8,7 @@ import {
   Headphones,
   Megaphone,
   MessageCircle,
+  PlayCircle,
   Share2,
   ShieldCheck,
   Users,
@@ -22,7 +23,7 @@ import {
 } from '../../shared/types.ts';
 import { LeafWatermark } from './LeafCardEffects.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
-import { openExternalLink } from '../lib/telegram.ts';
+import { openExternalLink, triggerHaptic } from '../lib/telegram.ts';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -214,6 +215,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </section>
       )}
+
+      {/* How to Work Video CTA */}
+      <button
+        type="button"
+        onClick={() => {
+          triggerHaptic('light');
+          openExternalLink('https://t.me/leaftaru/85');
+        }}
+        className="leaf-card leaf-card-interactive flex w-full items-center justify-between gap-3 border-[#BFE3C8] bg-gradient-to-r from-[#F0FDF4] via-[#FFFFFF] to-[#ECFDF5] px-4 py-3.5 text-left"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#16A34A] to-[#0D9488] text-white shadow-[0_6px_14px_-6px_rgba(21,128,61,0.55)]">
+            <PlayCircle className="h-5 w-5" strokeWidth={2.2} />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-extrabold text-[#0C2316]">
+              কীভাবে কাজ করবেন?
+            </div>
+            <div className="truncate text-[11px] font-medium text-[#506C5B]">
+              সম্পূর্ণ নিয়ম জানতে ভিডিও দেখুন
+            </div>
+          </div>
+        </div>
+        <span className="leaf-btn-primary shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold">
+          ভিডিও দেখুন
+        </span>
+      </button>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Easy & Meaningful Referral Card */}
