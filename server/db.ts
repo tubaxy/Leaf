@@ -19,6 +19,8 @@ import {
   type AdminStats,
   type AdminUserAuditPayload,
   type AdminUserRow,
+  type AdminWithdrawalRecord,
+  type AdminWithdrawalsSearchPayload,
   type AppBootstrapPayload,
   type AppSettings,
   type GiftCodeItem,
@@ -66,6 +68,7 @@ interface LocalDbReferral extends ReferralEntry {
 
 interface LocalDbWithdrawal extends WithdrawalEntry {
   userId: string;
+  processedAt?: string | null;
 }
 
 interface LocalDbSchema {
@@ -2918,6 +2921,110 @@ export async function getAdminOverview(searchQuery = ''): Promise<AdminOverviewP
   };
 }
 
+export async function adminSearchWithdrawalsByUid(
+  telegramId: number,
+): Promise<AdminWithdrawalsSearchPayload> {
+  if (!Number.isSafeInteger(telegramId) || telegramId <= 0) {
+    return { ok: false, user: null, withdrawals: [], error: 'Enter a valid Telegram UID.' };
+  }
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const { data: userRow, error: userErr } = await supabase
+      .from('users')
+      .select('id, telegram_id, first_name, last_name, username, balance_bdt, total_withdrawn_bdt')
+      .eq('telegram_id', telegramId)
+      .maybeSingle();
+
+    if (userErr) {
+      console.error('adminSearchWithdrawalsByUid user lookup error:', userErr);
+      return { ok: false, user: null, withdrawals: [], error: 'Failed to look up user.' };
+    }
+    if (!userRow) {
+      return { ok: false, user: null, withdrawals: [], error: `No user found for UID ${telegramId}.` };
+    }
+
+    const { data: rows, error: wdErr } = await supabase
+      .from('withdrawals')
+      .select('id, user_id, method, amount_bdt, receive_label, account_number, status, created_at, processed_at')
+      .eq('user_id', userRow.id)
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (wdErr) {
+      console.error('adminSearchWithdrawalsByUid withdrawals error:', wdErr);
+      return { ok: false, user: null, withdrawals: [], error: 'Failed to load withdrawal history.' };
+    }
+
+    const fullName = `${String(userRow.first_name || 'Member')} ${String(userRow.last_name || '')}`.trim();
+    const withdrawals: AdminWithdrawalRecord[] = (rows || []).map((w) => ({
+      id: String(w.id),
+      userId: String(w.user_id),
+      userName: fullName,
+      userUsername: String(userRow.username || ''),
+      telegramId: Number(userRow.telegram_id || telegramId),
+      method: w.method as WithdrawMethodId,
+      amountBdt: Number(w.amount_bdt ?? 0),
+      receiveLabel: String(w.receive_label || ''),
+      accountNumber: String(w.account_number || ''),
+      status: (w.status || 'pending') as AdminWithdrawalRecord['status'],
+      createdAt: String(w.created_at || ''),
+      processedAt: w.processed_at ? String(w.processed_at) : null,
+    }));
+
+    return {
+      ok: true,
+      user: {
+        id: String(userRow.id),
+        telegramId: Number(userRow.telegram_id || telegramId),
+        name: fullName,
+        username: String(userRow.username || ''),
+        balanceBdt: Number(userRow.balance_bdt ?? 0),
+        totalWithdrawnBdt: Number(userRow.total_withdrawn_bdt ?? 0),
+      },
+      withdrawals,
+    };
+  }
+
+  const db = loadLocalDb();
+  const user = db.users.find((u) => u.telegramId === telegramId);
+  if (!user) {
+    return { ok: false, user: null, withdrawals: [], error: `No user found for UID ${telegramId}.` };
+  }
+
+  const fullName = `${user.firstName} ${user.lastName}`.trim() || 'Member';
+  const withdrawals: AdminWithdrawalRecord[] = db.withdrawals
+    .filter((w) => w.userId === user.id)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map((w) => ({
+      id: w.id,
+      userId: w.userId,
+      userName: fullName,
+      userUsername: user.username || '',
+      telegramId: user.telegramId,
+      method: w.method,
+      amountBdt: w.amountBdt,
+      receiveLabel: w.receiveLabel,
+      accountNumber: w.accountNumber,
+      status: w.status,
+      createdAt: w.createdAt,
+      processedAt: w.processedAt ?? null,
+    }));
+
+  return {
+    ok: true,
+    user: {
+      id: user.id,
+      telegramId: user.telegramId,
+      name: fullName,
+      username: user.username || '',
+      balanceBdt: user.balanceBdt,
+      totalWithdrawnBdt: user.totalWithdrawnBdt,
+    },
+    withdrawals,
+  };
+}
+
 function getDeviceInfoForTelegramId(telegramId: number): AdminAuditDeviceInfo {
   const bindings = loadDeviceBindings();
   const linkedSet = new Set<number>();
@@ -3500,6 +3607,7 @@ export async function adminProcessWithdrawal(
   }
 
   w.status = action;
+  w.processedAt = new Date().toISOString();
   const u = db.users.find((user) => user.id === w.userId);
   if (action === 'rejected' && u) {
     u.balanceBdt = Number((u.balanceBdt + w.amountBdt).toFixed(2));

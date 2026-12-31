@@ -10,6 +10,7 @@ import {
   adminCreateGiftCode,
   adminDeleteGiftCode,
   adminProcessWithdrawal,
+  adminSearchWithdrawalsByUid,
   adminSetUserBan,
   adminToggleGiftCode,
   applyReferralCodeForUser,
@@ -814,6 +815,35 @@ async function startServer() {
     } catch (err) {
       console.error('Admin ban error:', err);
       res.status(500).json({ ok: false, error: 'Unable to update ban status.' });
+    }
+  });
+
+  app.get('/api/admin/withdrawals/search', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    const rawUid = String(req.query.uid || '').trim();
+    if (!/^\d{3,16}$/.test(rawUid)) {
+      res.status(400).json({ ok: false, error: 'Enter a valid numeric Telegram UID.' });
+      return;
+    }
+    const uid = Number(rawUid);
+    if (!Number.isSafeInteger(uid) || uid <= 0) {
+      res.status(400).json({ ok: false, error: 'Enter a valid numeric Telegram UID.' });
+      return;
+    }
+    try {
+      const result = await adminSearchWithdrawalsByUid(uid);
+      if (!result.ok) {
+        res.status(404).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error('Admin withdrawal UID search error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to search withdrawals.' });
     }
   });
 

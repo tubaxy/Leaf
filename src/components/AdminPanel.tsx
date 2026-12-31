@@ -40,6 +40,7 @@ import {
   type AdminOverviewPayload,
   type AdminUserAuditPayload,
   type AdminUserRow,
+  type AdminWithdrawalsSearchPayload,
   type AppSettings,
   type GiftCodeItem,
   type WithdrawMethodId,
@@ -109,6 +110,11 @@ export default function AdminPanel() {
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [withdrawUidInput, setWithdrawUidInput] = useState('');
+  const [withdrawSearchUid, setWithdrawSearchUid] = useState('');
+  const [withdrawSearchBusy, setWithdrawSearchBusy] = useState(false);
+  const [withdrawSearchResult, setWithdrawSearchResult] =
+    useState<AdminWithdrawalsSearchPayload | null>(null);
 
   const [settingsForm, setSettingsForm] = useState<AppSettings>({
     supportUrl: '',
@@ -446,6 +452,57 @@ export default function AdminPanel() {
     }
   };
 
+  const runWithdrawUidSearch = useCallback(
+    async (rawUid: string) => {
+      const cleaned = rawUid.trim();
+      if (!/^\d{3,16}$/.test(cleaned)) {
+        triggerHaptic('error');
+        showToast('error', 'সঠিক Telegram UID (সংখ্যা) লিখুন।');
+        return;
+      }
+      setWithdrawSearchBusy(true);
+      setWithdrawSearchUid(cleaned);
+      try {
+        const res = await fetch(
+          `/api/admin/withdrawals/search?uid=${encodeURIComponent(cleaned)}`,
+          {
+            credentials: 'include',
+            headers: buildHeaders(false),
+          },
+        );
+        const json = (await res.json()) as AdminWithdrawalsSearchPayload;
+        if (!res.ok || !json.ok) {
+          setWithdrawSearchResult({
+            ok: false,
+            user: null,
+            withdrawals: [],
+            error: json.error || 'No user found for this UID.',
+          });
+          triggerHaptic('error');
+          return;
+        }
+        setWithdrawSearchResult(json);
+        triggerHaptic('light');
+      } catch {
+        setWithdrawSearchResult({
+          ok: false,
+          user: null,
+          withdrawals: [],
+          error: 'Network error while searching withdrawals.',
+        });
+      } finally {
+        setWithdrawSearchBusy(false);
+      }
+    },
+    [buildHeaders, showToast],
+  );
+
+  const handleClearWithdrawUidSearch = () => {
+    setWithdrawUidInput('');
+    setWithdrawSearchUid('');
+    setWithdrawSearchResult(null);
+  };
+
   const handleProcessWithdrawal = async (withdrawalId: string, action: 'paid' | 'rejected') => {
     setBusyWithdrawalId(withdrawalId);
     try {
@@ -470,6 +527,9 @@ export default function AdminPanel() {
         action === 'paid' ? 'Withdrawal marked as Paid.' : 'Withdrawal rejected & refunded.',
       );
       await loadOverview(activeSearch);
+      if (withdrawSearchUid) {
+        await runWithdrawUidSearch(withdrawSearchUid);
+      }
     } catch {
       showToast('error', 'Network error while processing withdrawal.');
     } finally {
@@ -1916,121 +1976,323 @@ export default function AdminPanel() {
           </section>
         )}
 
-        {/* Withdrawals Tab (PENDING ONLY) */}
+        {/* Withdrawals Tab (Pending + UID Full History Search) */}
         {tab === 'withdrawals' && (
           <section className="space-y-3">
-            <div className="flex items-center justify-between px-1 text-xs text-[#506C5B]">
-              <span>Showing pending withdrawal requests only.</span>
-              <span className="tabular-nums font-bold text-[#0C2316]">
-                {pendingWithdrawals.length} pending
-              </span>
-            </div>
-
-            {pendingWithdrawals.length === 0 ? (
-              <div className="leaf-card-soft p-10 text-center">
-                <CheckCircle2 className="mx-auto h-9 w-9 text-[#15803D]" />
-                <p className="mt-2 text-sm font-bold text-[#0C2316]">No pending withdrawals</p>
-                <p className="mt-1 text-xs text-[#506C5B]">
-                  All withdrawal requests have been reviewed.
-                </p>
+            {/* UID Search Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runWithdrawUidSearch(withdrawUidInput);
+              }}
+              className="leaf-card flex flex-wrap items-center gap-2 p-3.5"
+            >
+              <div className="relative min-w-[180px] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#6B8976]" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={withdrawUidInput}
+                  onChange={(e) => setWithdrawUidInput(e.target.value.replace(/\D/g, '').slice(0, 16))}
+                  placeholder="Telegram UID দিয়ে উইথড্র খুঁজুন..."
+                  className="h-10 w-full rounded-xl border border-[#CBE6D0] bg-[#F8FCF9] pr-3 pl-9 font-mono text-xs font-bold text-[#0C2316] outline-none focus:border-[#15803D] focus:bg-white focus:ring-2 focus:ring-[#15803D]/15"
+                />
               </div>
-            ) : (
-              pendingWithdrawals.map((w) => {
-                const method = getMethodConfig(w.method);
-                const isBusy = busyWithdrawalId === w.id;
+              <button
+                type="submit"
+                disabled={withdrawSearchBusy || !withdrawUidInput.trim()}
+                className="leaf-btn-primary inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
+              >
+                {withdrawSearchBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" />
+                )}
+                Search
+              </button>
+              {withdrawSearchUid && (
+                <button
+                  type="button"
+                  onClick={handleClearWithdrawUidSearch}
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl border border-[#CBE6D0] bg-white px-3 text-xs font-semibold text-[#506C5B] hover:bg-[#F3FAF4]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear
+                </button>
+              )}
+            </form>
 
-                return (
-                  <div key={w.id} className="leaf-card p-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0 flex-1 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {method && <PaymentMethodIcon method={method} size="sm" />}
-                          <span
-                            className="rounded-lg px-2 py-0.5 text-[11px] font-extrabold"
-                            style={{
-                              backgroundColor: method?.softBg || '#E6F6EA',
-                              color: method?.accentColor || '#15803D',
-                            }}
-                          >
-                            {method?.name || w.method}
-                          </span>
-                          <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold uppercase text-[#B45309]">
-                            Pending
-                          </span>
-                          <span className="text-[11px] text-[#506C5B]">
-                            {formatDateTime(w.createdAt)}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-baseline gap-2.5">
-                          <span className="tabular-nums text-xl font-extrabold text-[#0C2316]">
-                            ৳{w.amountBdt.toFixed(2)}
-                          </span>
-                          <span className="text-xs font-bold text-[#15803D]">
-                            → {w.receiveLabel}
-                          </span>
-                        </div>
-
-                        <div className="text-xs text-[#506C5B]">
-                          <strong className="text-[#0C2316]">{w.userName}</strong>
-                          {w.userUsername ? ` (@${w.userUsername})` : ''} · TG ID:{' '}
-                          <span className="font-mono font-semibold text-[#0C2316]">
-                            {w.telegramId}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2 rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-3 py-2">
-                          <span className="min-w-0 flex-1 truncate font-mono text-xs font-bold text-[#0C2316]">
-                            {w.accountNumber}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyAccount(w.id, w.accountNumber)}
-                            className="flex shrink-0 items-center gap-1 rounded-lg border border-[#CBE6D0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15803D] hover:bg-[#ECF8EE]"
-                          >
-                            {copiedId === w.id ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                Copied
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                Copy
-                              </>
-                            )}
-                          </button>
-                        </div>
+            {withdrawSearchUid ? (
+              withdrawSearchBusy && !withdrawSearchResult ? (
+                <div className="leaf-card-soft flex items-center justify-center gap-2 p-8 text-xs font-semibold text-[#506C5B]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#15803D]" />
+                  Loading withdrawal data for UID {withdrawSearchUid}...
+                </div>
+              ) : !withdrawSearchResult?.ok || !withdrawSearchResult.user ? (
+                <div className="leaf-card-soft p-8 text-center">
+                  <AlertCircle className="mx-auto h-8 w-8 text-[#B91C1C]" />
+                  <p className="mt-2 text-sm font-bold text-[#0C2316]">
+                    {withdrawSearchResult?.error || `No withdrawal data found for UID ${withdrawSearchUid}.`}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="leaf-card-soft flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+                    <div>
+                      <div className="text-sm font-extrabold text-[#0C2316]">
+                        {withdrawSearchResult.user.name}
+                        {withdrawSearchResult.user.username
+                          ? ` (@${withdrawSearchResult.user.username})`
+                          : ''}
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleProcessWithdrawal(w.id, 'paid')}
-                          className="leaf-btn-primary flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
-                        >
-                          {isBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          )}
-                          Mark Paid
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleProcessWithdrawal(w.id, 'rejected')}
-                          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#F3CCCC] bg-[#FFF5F5] px-4 text-xs font-bold text-[#B91C1C] transition-colors hover:bg-[#FEE8E8] disabled:opacity-60"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                          Reject & Refund
-                        </button>
+                      <div className="mt-0.5 font-mono text-[11px] font-semibold text-[#506C5B]">
+                        UID: {withdrawSearchResult.user.telegramId}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                      <div className="rounded-lg bg-white px-2.5 py-1 ring-1 ring-[#D4E9D8]">
+                        <span className="text-[#506C5B]">Balance: </span>
+                        <strong className="text-[#0C2316]">
+                          ৳{withdrawSearchResult.user.balanceBdt.toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="rounded-lg bg-white px-2.5 py-1 ring-1 ring-[#D4E9D8]">
+                        <span className="text-[#506C5B]">Withdrawn: </span>
+                        <strong className="text-[#15803D]">
+                          ৳{withdrawSearchResult.user.totalWithdrawnBdt.toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="rounded-lg bg-[#ECF8EE] px-2.5 py-1 font-bold text-[#15803D]">
+                        {withdrawSearchResult.withdrawals.length} records
                       </div>
                     </div>
                   </div>
-                );
-              })
+
+                  {withdrawSearchResult.withdrawals.length === 0 ? (
+                    <div className="leaf-card-soft p-8 text-center">
+                      <Wallet className="mx-auto h-8 w-8 text-[#6B8976]" />
+                      <p className="mt-2 text-sm font-bold text-[#0C2316]">
+                        এই UID-এর কোনো উইথড্র হিস্ট্রি নেই
+                      </p>
+                    </div>
+                  ) : (
+                    withdrawSearchResult.withdrawals.map((w) => {
+                      const method = getMethodConfig(w.method);
+                      const isBusy = busyWithdrawalId === w.id;
+                      const statusBadge =
+                        w.status === 'paid' || w.status === 'approved'
+                          ? { label: 'Paid', cls: 'bg-[#DCFCE7] text-[#15803D]' }
+                          : w.status === 'rejected'
+                            ? { label: 'Rejected', cls: 'bg-[#FEE2E2] text-[#B91C1C]' }
+                            : { label: 'Pending', cls: 'bg-[#FEF3C7] text-[#B45309]' };
+
+                      return (
+                        <div key={w.id} className="leaf-card p-4">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {method && <PaymentMethodIcon method={method} size="sm" />}
+                                <span
+                                  className="rounded-lg px-2 py-0.5 text-[11px] font-extrabold"
+                                  style={{
+                                    backgroundColor: method?.softBg || '#E6F6EA',
+                                    color: method?.accentColor || '#15803D',
+                                  }}
+                                >
+                                  {method?.name || w.method}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${statusBadge.cls}`}
+                                >
+                                  {statusBadge.label}
+                                </span>
+                                <span className="text-[11px] text-[#506C5B]">
+                                  {formatDateTime(w.createdAt)}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-baseline gap-2.5">
+                                <span className="tabular-nums text-xl font-extrabold text-[#0C2316]">
+                                  ৳{w.amountBdt.toFixed(2)}
+                                </span>
+                                <span className="text-xs font-bold text-[#15803D]">
+                                  → {w.receiveLabel}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2 rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-3 py-2">
+                                <span className="min-w-0 flex-1 truncate font-mono text-xs font-bold text-[#0C2316]">
+                                  {w.accountNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyAccount(w.id, w.accountNumber)}
+                                  className="flex shrink-0 items-center gap-1 rounded-lg border border-[#CBE6D0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15803D] hover:bg-[#ECF8EE]"
+                                >
+                                  {copiedId === w.id ? (
+                                    <>
+                                      <Check className="h-3 w-3" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-3 w-3" />
+                                      Copy
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            {w.status === 'pending' && (
+                              <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleProcessWithdrawal(w.id, 'paid')}
+                                  className="leaf-btn-primary flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                  )}
+                                  Mark Paid
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleProcessWithdrawal(w.id, 'rejected')}
+                                  className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#F3CCCC] bg-[#FFF5F5] px-4 text-xs font-bold text-[#B91C1C] transition-colors hover:bg-[#FEE8E8] disabled:opacity-60"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                  Reject & Refund
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )
+            ) : (
+              <>
+                <div className="flex items-center justify-between px-1 text-xs text-[#506C5B]">
+                  <span>Showing pending withdrawal requests only.</span>
+                  <span className="tabular-nums font-bold text-[#0C2316]">
+                    {pendingWithdrawals.length} pending
+                  </span>
+                </div>
+
+                {pendingWithdrawals.length === 0 ? (
+                  <div className="leaf-card-soft p-10 text-center">
+                    <CheckCircle2 className="mx-auto h-9 w-9 text-[#15803D]" />
+                    <p className="mt-2 text-sm font-bold text-[#0C2316]">No pending withdrawals</p>
+                    <p className="mt-1 text-xs text-[#506C5B]">
+                      All withdrawal requests have been reviewed.
+                    </p>
+                  </div>
+                ) : (
+                  pendingWithdrawals.map((w) => {
+                    const method = getMethodConfig(w.method);
+                    const isBusy = busyWithdrawalId === w.id;
+
+                    return (
+                      <div key={w.id} className="leaf-card p-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {method && <PaymentMethodIcon method={method} size="sm" />}
+                              <span
+                                className="rounded-lg px-2 py-0.5 text-[11px] font-extrabold"
+                                style={{
+                                  backgroundColor: method?.softBg || '#E6F6EA',
+                                  color: method?.accentColor || '#15803D',
+                                }}
+                              >
+                                {method?.name || w.method}
+                              </span>
+                              <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold uppercase text-[#B45309]">
+                                Pending
+                              </span>
+                              <span className="text-[11px] text-[#506C5B]">
+                                {formatDateTime(w.createdAt)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-baseline gap-2.5">
+                              <span className="tabular-nums text-xl font-extrabold text-[#0C2316]">
+                                ৳{w.amountBdt.toFixed(2)}
+                              </span>
+                              <span className="text-xs font-bold text-[#15803D]">
+                                → {w.receiveLabel}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-[#506C5B]">
+                              <strong className="text-[#0C2316]">{w.userName}</strong>
+                              {w.userUsername ? ` (@${w.userUsername})` : ''} · TG ID:{' '}
+                              <span className="font-mono font-semibold text-[#0C2316]">
+                                {w.telegramId}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 rounded-xl border border-[#DCEEE0] bg-[#F4FAF5] px-3 py-2">
+                              <span className="min-w-0 flex-1 truncate font-mono text-xs font-bold text-[#0C2316]">
+                                {w.accountNumber}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyAccount(w.id, w.accountNumber)}
+                                className="flex shrink-0 items-center gap-1 rounded-lg border border-[#CBE6D0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15803D] hover:bg-[#ECF8EE]"
+                              >
+                                {copiedId === w.id ? (
+                                  <>
+                                    <Check className="h-3 w-3" />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3 w-3" />
+                                    Copy
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleProcessWithdrawal(w.id, 'paid')}
+                              className="leaf-btn-primary flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-60"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              )}
+                              Mark Paid
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleProcessWithdrawal(w.id, 'rejected')}
+                              className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#F3CCCC] bg-[#FFF5F5] px-4 text-xs font-bold text-[#B91C1C] transition-colors hover:bg-[#FEE8E8] disabled:opacity-60"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Reject & Refund
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </>
             )}
           </section>
         )}

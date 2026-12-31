@@ -178,6 +178,35 @@ export interface AdminPendingWithdrawal {
   createdAt: string;
 }
 
+export interface AdminWithdrawalRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  telegramId: number;
+  method: WithdrawMethodId;
+  amountBdt: number;
+  receiveLabel: string;
+  accountNumber: string;
+  status: 'pending' | 'approved' | 'paid' | 'rejected';
+  createdAt: string;
+  processedAt?: string | null;
+}
+
+export interface AdminWithdrawalsSearchPayload {
+  ok: boolean;
+  user: {
+    id: string;
+    telegramId: number;
+    name: string;
+    username: string;
+    balanceBdt: number;
+    totalWithdrawnBdt: number;
+  } | null;
+  withdrawals: AdminWithdrawalRecord[];
+  error?: string;
+}
+
 export interface AdminOverviewPayload {
   stats: AdminStats;
   users: AdminUserRow[];
