@@ -43,7 +43,7 @@ import { AdGuardTutorialModal } from './components/AdGuardTutorialModal.tsx';
 import { AdLoadTimeoutModal } from './components/AdLoadTimeoutModal.tsx';
 import { GlobalNoticeModal } from './components/GlobalNoticeModal.tsx';
 import { SupportWidget } from './components/SupportWidget.tsx';
-import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from './lib/adguard.ts';
+import { checkAdGuardDnsBlock, isAnyAdSdkLoaded, reloadAdsgramSdkScript } from './lib/adguard.ts';
 
 const NAV_ITEMS: { id: TabKey; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
@@ -159,19 +159,33 @@ export default function App() {
     if (!data) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      if (cancelled || isAnyAdSdkLoaded()) return;
       void checkAdGuardDnsBlock().then((res) => {
-        if (!cancelled && res.blocked) {
+        if (!cancelled && res.blocked && !isAnyAdSdkLoaded()) {
           setAdGuardBlocked(true);
           setAdGuardModalOpen(true);
           triggerHaptic('error');
         }
       });
-    }, 1800);
+    }, 5500);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, [Boolean(data)]);
+
+  // Automatically clear any stale AdGuard warning as soon as either ad SDK becomes available
+  useEffect(() => {
+    if (!adGuardBlocked) return;
+    const id = window.setInterval(() => {
+      if (isAnyAdSdkLoaded()) {
+        setAdGuardBlocked(false);
+        setAdGuardModalOpen(false);
+        window.clearInterval(id);
+      }
+    }, 600);
+    return () => window.clearInterval(id);
+  }, [adGuardBlocked]);
 
   const finishTaskCompletion = useCallback(
     async (task: TaskItem, source: 'miniapp' | 'adsgram') => {
@@ -234,6 +248,7 @@ export default function App() {
           }
           return;
         }
+        setAdGuardBlocked(false);
         if (sdkResult.done) {
           await finishTaskCompletion(task, 'adsgram');
         } else {

@@ -99,12 +99,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const primaryBlockTarget = primaryAdTask?.adsgramBlockId || adsgramBlockId;
 
   useEffect(() => {
-    if (!insideTelegram || adGuardBlocked) return;
+    if (!insideTelegram) return;
     let disposed = false;
     void reloadMonetagSdkScript();
 
-    if (window.Adsgram) {
-      warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+    if (window.Adsgram || typeof window.show_12596147 === 'function') {
+      if (window.Adsgram) {
+        warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+      }
       setAdSdkReady(true);
       setAdSdkTimedOut(false);
       return;
@@ -202,7 +204,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.clearTimeout(retry210);
       window.clearTimeout(timeout);
     };
-  }, [adGuardBlocked, adRetryNonce, adsgramBlockId2, insideTelegram, onAdLoadTimeout, primaryBlockTarget]);
+  }, [adRetryNonce, adsgramBlockId2, insideTelegram, onAdLoadTimeout, primaryBlockTarget]);
 
   // Keep Watch Video button disabled during Adsgram's 5s post-reward cooldown
   useEffect(() => {
@@ -369,7 +371,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               primaryAdTask && insideTelegram && !adSdkReady && !adSdkTimedOut && !adGuardBlocked,
             );
             const isAdNotReady = Boolean(
-              primaryAdTask && insideTelegram && (!adSdkReady || adGuardBlocked || adSdkTimedOut),
+              primaryAdTask && insideTelegram && (!adSdkReady || adSdkTimedOut),
             );
             const buttonDisabled = Boolean(isAdBusy || isCooldown || isAdNotReady);
 
@@ -391,7 +393,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
                     অ্যাড লোড হচ্ছে...
                   </>
-                ) : adGuardBlocked && primaryAdTask ? (
+                ) : adGuardBlocked && !adSdkReady && primaryAdTask ? (
                   <>
                     <Play className="h-4 w-4" strokeWidth={2} />
                     DNS বন্ধ করুন

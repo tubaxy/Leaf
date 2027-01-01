@@ -318,7 +318,15 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       scheduleBackgroundRecheck(35_000);
     };
 
-    const handleEmpty = () => {
+    const handleNoFill = () => {
+      if (disposed) return;
+      latestTaskSignatureByBlock.delete(normalizeTaskKey(cleanBlockId));
+      setStatus('loading');
+      // Normal no-fill / session refresh — NEVER trigger AdGuard warning!
+      scheduleBackgroundRecheck(35_000);
+    };
+
+    const handleError = () => {
       if (disposed) return;
       latestTaskSignatureByBlock.delete(normalizeTaskKey(cleanBlockId));
       setStatus('loading');
@@ -369,9 +377,9 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
 
     window.addEventListener(ADV_LOADED_EVENT, handleAdvLoaded);
     el.addEventListener('reward', handleReward);
-    el.addEventListener('onBannerNotFound', handleEmpty);
-    el.addEventListener('onError', handleEmpty);
-    el.addEventListener('onTooLongSession', handleEmpty);
+    el.addEventListener('onBannerNotFound', handleNoFill);
+    el.addEventListener('onError', handleError);
+    el.addEventListener('onTooLongSession', handleNoFill);
 
     const mutationObserver = new MutationObserver(markReadyIfActive);
     mutationObserver.observe(el, { childList: true, subtree: true, attributes: true });
@@ -414,9 +422,9 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       clearNextPoll();
       window.removeEventListener(ADV_LOADED_EVENT, handleAdvLoaded);
       el.removeEventListener('reward', handleReward);
-      el.removeEventListener('onBannerNotFound', handleEmpty);
-      el.removeEventListener('onError', handleEmpty);
-      el.removeEventListener('onTooLongSession', handleEmpty);
+      el.removeEventListener('onBannerNotFound', handleNoFill);
+      el.removeEventListener('onError', handleError);
+      el.removeEventListener('onTooLongSession', handleNoFill);
       mutationObserver.disconnect();
       resizeObserver?.disconnect();
       window.clearInterval(interval);
