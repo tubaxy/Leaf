@@ -185,8 +185,11 @@ export const TreeGameView: React.FC<TreeGameViewProps> = ({
                 : '🐦'}
           </span>
           <div className="leading-tight">
-            <div className="text-xs font-extrabold text-[#0F2418]">
-              পাখির মিস্ট্রি বাসা
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F2418]">
+              <span>পাখির মিস্ট্রি বাসা</span>
+              <span className="rounded-md border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-black tracking-wide text-[#92400E]">
+                🎉 ২০২৭
+              </span>
             </div>
             <div className="text-[10px] font-semibold text-[#3F624C] tabular-nums">
               {effectivePhase === 'egg_ready'
@@ -196,6 +199,11 @@ export const TreeGameView: React.FC<TreeGameViewProps> = ({
                   : `পরের ডিম: ${formatCountdownHms(effectiveRemainingSec)}`}
             </div>
           </div>
+        </div>
+
+        <div className="pointer-events-none hidden items-center gap-1.5 rounded-2xl border border-[#FCD34D] bg-[#064E3B] px-3.5 py-2 text-xs font-black tracking-wide text-[#FEF08A] shadow-[0_10px_24px_-12px_rgba(6,78,59,0.5)] sm:flex">
+          <Sparkles className="h-3.5 w-3.5 text-[#FDE047]" />
+          <span>Happy New Year 2027</span>
         </div>
 
         <button

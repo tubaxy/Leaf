@@ -8,6 +8,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { TreeBirdPhase } from '../../shared/types.ts';
 import { LeafLogo } from './LeafLogo.tsx';
 import { createTreeBirdAndNest, type BirdNestRig } from './treeBirdBuilder.ts';
+import { createNewYear2027Decor } from './treeNewYearDecor.ts';
 import {
   createCinematicSkyMaterial,
   createDustMoteMaterial,
@@ -697,6 +698,16 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
       birdRigRef.current = birdRig;
       activeNestHitMesh = birdRig.hitMesh;
 
+      const newYearDecor = createNewYear2027Decor({
+        crownNodes,
+        birdNestAnchor,
+        groundHeightAt,
+        maxAnisotropy: maxAniso,
+        isSoftwareGl,
+      });
+      treeGroup.add(newYearDecor.treeRoot);
+      scene.add(newYearDecor.worldRoot);
+
       setLoadProgress(90);
       setLoadLabel('Growing foliage & sunlight...');
       await yieldTick();
@@ -1010,6 +1021,7 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
           isHatchingRef.current,
           isBoxOpeningRef.current,
         );
+        newYearDecor.animate(t, dt);
 
         controls.update();
         renderOnce();
@@ -1041,6 +1053,7 @@ export const TreeSimulator3D: React.FC<TreeSimulator3DProps> = ({
         birdRigRef.current = null;
         activeNestHitMesh = null;
         birdRig.dispose();
+        newYearDecor.dispose();
         renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
         renderer.domElement.removeEventListener('pointerup', handlePointerUp);
         renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
