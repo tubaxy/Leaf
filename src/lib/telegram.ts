@@ -223,7 +223,7 @@ export function normalizeAdsgramVideoBlockId(blockId?: string | null): string {
   return '';
 }
 
-export const PRIMARY_AD_NETWORK: 'monetag_only' | 'monetag' | 'adsgram' = 'monetag_only';
+export const PRIMARY_AD_NETWORK: 'monetag_only' | 'monetag' | 'adsgram' = 'adsgram';
 export const ADSGRAM_FALLBACK_AFTER_MS = 12_000;
 export const ADSGRAM_LOAD_TIMEOUT_MS = 300_000;
 
