@@ -187,6 +187,11 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [adGuardBlocked]);
 
+  const handleAdLoadTimeout = useCallback(() => {
+    triggerHaptic('error');
+    setAdTimeoutModalOpen(true);
+  }, []);
+
   const finishTaskCompletion = useCallback(
     async (task: TaskItem, source: 'miniapp' | 'adsgram') => {
       setBusyTaskId(task.id);
@@ -477,10 +482,7 @@ export default function App() {
             onNavigate={setActiveTab}
             onStartTask={handleStartTask}
             onShareReferral={handleShareReferral}
-            onAdLoadTimeout={() => {
-              triggerHaptic('error');
-              setAdTimeoutModalOpen(true);
-            }}
+            onAdLoadTimeout={handleAdLoadTimeout}
             onPayloadUpdate={setData}
             onNotify={showToast}
           />
@@ -501,10 +503,7 @@ export default function App() {
               setAdGuardModalOpen(true);
             }}
             onOpenAdGuardTutorial={() => setAdGuardModalOpen(true)}
-            onAdLoadTimeout={() => {
-              triggerHaptic('error');
-              setAdTimeoutModalOpen(true);
-            }}
+            onAdLoadTimeout={handleAdLoadTimeout}
             onNotify={showToast}
           />
         )}

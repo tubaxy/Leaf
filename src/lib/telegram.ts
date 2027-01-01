@@ -279,6 +279,14 @@ function isAdsgramOverlayVisible(): boolean {
       if (!(child instanceof HTMLElement)) continue;
       const tag = child.tagName.toLowerCase();
       if (child.id === 'root' || tag === 'script' || tag === 'style' || tag === 'link') continue;
+      const style = window.getComputedStyle(child);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity || '1') <= 0.05
+      ) {
+        continue;
+      }
       const rect = child.getBoundingClientRect();
       if (rect.width >= window.innerWidth * 0.75 && rect.height >= window.innerHeight * 0.65) {
         return true;
@@ -654,10 +662,12 @@ export async function tryShowAdsgramSdk(
 
     let lastResult: SingleAttemptResult | null = null;
     let round = 0;
+    let consecutiveNoFillRounds = 0;
 
     while (Date.now() < adsgramDeadline - 1000) {
       let stopTryingAdsgram = false;
       let reloadedSession = false;
+      let roundSawNoFillOnly = true;
 
       for (let i = 0; i < roundTargets.length; i++) {
         const remainingBudget = adsgramDeadline - Date.now();
@@ -687,7 +697,19 @@ export async function tryShowAdsgramSdk(
         // If an Adsgram ad actually started (or user skipped it), NEVER launch Monetag on top!
         if (res.skipped || res.adStarted) {
           stopTryingAdsgram = true;
+          roundSawNoFillOnly = false;
           break;
+        }
+
+        // Rate-limited by Adsgram — stop hammering and fall back to Monetag immediately
+        if (res.nonStopShow) {
+          stopTryingAdsgram = true;
+          roundSawNoFillOnly = false;
+          break;
+        }
+
+        if (!res.bannerNotFound) {
+          roundSawNoFillOnly = false;
         }
 
         if (res.tooLongSession && !reloadedSession) {
@@ -700,13 +722,26 @@ export async function tryShowAdsgramSdk(
         break;
       }
 
+      if (roundSawNoFillOnly) {
+        consecutiveNoFillRounds += 1;
+        // Confirmed no-fill across all Adsgram units twice -> fall back to Monetag immediately
+        if (consecutiveNoFillRounds >= 2) {
+          break;
+        }
+      } else {
+        consecutiveNoFillRounds = 0;
+      }
+
       const remainingAfterRound = adsgramDeadline - Date.now();
       if (remainingAfterRound <= 2000) {
         break;
       }
 
       round += 1;
-      const retryWaitMs = Math.min(round === 1 ? 4500 : 6000, remainingAfterRound - 1000);
+      const retryWaitMs = Math.min(
+        roundSawNoFillOnly ? 2500 : round === 1 ? 4500 : 6000,
+        remainingAfterRound - 1000,
+      );
       if (retryWaitMs > 0) {
         await new Promise((resolve) => window.setTimeout(resolve, retryWaitMs));
       }

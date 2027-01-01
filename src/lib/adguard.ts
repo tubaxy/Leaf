@@ -213,6 +213,11 @@ export async function reloadMonetagSdkScript(): Promise<boolean> {
       return;
     }
 
+    const oldFailed = document.querySelectorAll<HTMLScriptElement>(
+      'script[data-sdk="show_12596147"][data-monetag-failed="1"]',
+    );
+    oldFailed.forEach((node) => node.remove());
+
     const script = document.createElement('script');
     script.src = 'https://libtl.com/sdk.js';
     script.async = true;

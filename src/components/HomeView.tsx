@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -97,6 +97,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
   const primaryAdTask = videoAdTasks[0] || null;
   const primaryBlockTarget = primaryAdTask?.adsgramBlockId || adsgramBlockId;
+  const onAdLoadTimeoutRef = useRef(onAdLoadTimeout);
+  onAdLoadTimeoutRef.current = onAdLoadTimeout;
 
   useEffect(() => {
     if (!insideTelegram) return;
@@ -115,28 +117,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setAdSdkReady(false);
     setAdSdkTimedOut(false);
 
-    // Wait cleanly for the primary sad.min.js script without double-injecting
+    // Wait cleanly for the primary sad.min.js script without prematurely destroying it
     void reloadAdsgramSdkScript(false).then((loaded) => {
-      if (!disposed && (loaded || window.Adsgram)) {
+      if (disposed) return;
+      if (loaded || window.Adsgram) {
         warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+        setAdSdkReady(true);
+      } else if (typeof window.show_12596147 === 'function') {
+        // Primary Adsgram script explicitly failed to load — let Monetag serve immediately
         setAdSdkReady(true);
       }
     });
 
     const interval = window.setInterval(() => {
-      if (window.Adsgram && !disposed) {
+      if (disposed) return;
+      if (window.Adsgram) {
         warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
         setAdSdkReady(true);
         window.clearInterval(interval);
       }
     }, 250);
 
-    // Gentle mid-flight retry at 15s, 45s & 120s if CDN connection stalled
+    // Gentle mid-flight retry at 15s, 45s & 120s only if Adsgram still hasn't loaded
     const retry15 = window.setTimeout(() => {
       if (!disposed && !window.Adsgram) {
-        void reloadAdsgramSdkScript(true).then((loaded) => {
-          if (!disposed && (loaded || window.Adsgram)) {
+        void reloadAdsgramSdkScript(false).then((loaded) => {
+          if (disposed) return;
+          if (loaded || window.Adsgram) {
             warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+            setAdSdkReady(true);
+          } else if (typeof window.show_12596147 === 'function') {
             setAdSdkReady(true);
           }
         });
@@ -146,8 +156,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const retry45 = window.setTimeout(() => {
       if (!disposed && !window.Adsgram) {
         void reloadAdsgramSdkScript(true).then((loaded) => {
-          if (!disposed && (loaded || window.Adsgram)) {
+          if (disposed) return;
+          if (loaded || window.Adsgram) {
             warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+            setAdSdkReady(true);
+          } else if (typeof window.show_12596147 === 'function') {
             setAdSdkReady(true);
           }
         });
@@ -155,8 +168,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }, 45_000);
 
     const retry60 = window.setTimeout(() => {
-      if (!disposed && !window.Adsgram && typeof window.show_12596147 === 'function') {
-        setAdSdkReady(true);
+      if (!disposed && !window.Adsgram) {
+        void reloadMonetagSdkScript().then((monetagOk) => {
+          if (!disposed && (monetagOk || typeof window.show_12596147 === 'function')) {
+            setAdSdkReady(true);
+          }
+        });
       }
     }, ADSGRAM_FALLBACK_AFTER_MS);
 
@@ -189,7 +206,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const timeout = window.setTimeout(() => {
       if (!disposed && !window.Adsgram && typeof window.show_12596147 !== 'function') {
         setAdSdkTimedOut(true);
-        onAdLoadTimeout?.();
+        onAdLoadTimeoutRef.current?.();
       }
       window.clearInterval(interval);
     }, ADSGRAM_LOAD_TIMEOUT_MS);
@@ -204,7 +221,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.clearTimeout(retry210);
       window.clearTimeout(timeout);
     };
-  }, [adRetryNonce, adsgramBlockId2, insideTelegram, onAdLoadTimeout, primaryBlockTarget]);
+  }, [adRetryNonce, adsgramBlockId2, insideTelegram, primaryBlockTarget]);
 
   // Keep Watch Video button disabled during Adsgram's 5s post-reward cooldown
   useEffect(() => {
