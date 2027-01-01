@@ -32,6 +32,7 @@ import {
   getAdsgramCooldownRemainingMs,
   isValidAdsgramVideoBlockId,
   openExternalLink,
+  PRIMARY_AD_NETWORK,
   triggerHaptic,
   warmUpAdsgramController,
 } from '../lib/telegram.ts';
@@ -83,7 +84,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const insideTelegram =
     typeof window !== 'undefined' && Boolean(window.Telegram?.WebApp?.initData);
   const [adSdkReady, setAdSdkReady] = useState(
-    () => typeof window !== 'undefined' && Boolean(window.Adsgram),
+    () =>
+      typeof window !== 'undefined' &&
+      (PRIMARY_AD_NETWORK === 'monetag_only'
+        ? typeof window.show_12596147 === 'function'
+        : typeof window.show_12596147 === 'function' || Boolean(window.Adsgram)),
   );
   const [adSdkTimedOut, setAdSdkTimedOut] = useState(false);
   const [cooldownMs, setCooldownMs] = useState(() => getAdsgramCooldownRemainingMs());
@@ -105,17 +110,60 @@ export const HomeView: React.FC<HomeViewProps> = ({
     let disposed = false;
     void reloadMonetagSdkScript();
 
-    if (window.Adsgram || typeof window.show_12596147 === 'function') {
-      if (window.Adsgram) {
-        warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
+    if (PRIMARY_AD_NETWORK === 'monetag_only') {
+      if (typeof window.show_12596147 === 'function') {
+        setAdSdkReady(true);
+        setAdSdkTimedOut(false);
+        return;
       }
+      setAdSdkReady(false);
+      setAdSdkTimedOut(false);
+      const monetagPoll = window.setInterval(() => {
+        if (disposed) return;
+        if (typeof window.show_12596147 === 'function') {
+          setAdSdkReady(true);
+          setAdSdkTimedOut(false);
+          window.clearInterval(monetagPoll);
+        }
+      }, 250);
+      const retryMonetag = window.setTimeout(() => {
+        if (!disposed && typeof window.show_12596147 !== 'function') {
+          void reloadMonetagSdkScript().then((ok) => {
+            if (!disposed && (ok || typeof window.show_12596147 === 'function')) {
+              setAdSdkReady(true);
+            }
+          });
+        }
+      }, 10_000);
+      const monetagTimeout = window.setTimeout(() => {
+        if (!disposed && typeof window.show_12596147 !== 'function') {
+          setAdSdkTimedOut(true);
+          onAdLoadTimeoutRef.current?.();
+        }
+        window.clearInterval(monetagPoll);
+      }, ADSGRAM_LOAD_TIMEOUT_MS);
+      return () => {
+        disposed = true;
+        window.clearInterval(monetagPoll);
+        window.clearTimeout(retryMonetag);
+        window.clearTimeout(monetagTimeout);
+      };
+    }
+
+    if (window.Adsgram) {
+      warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
       setAdSdkReady(true);
       setAdSdkTimedOut(false);
       return;
     }
 
-    setAdSdkReady(false);
-    setAdSdkTimedOut(false);
+    if (typeof window.show_12596147 === 'function') {
+      setAdSdkReady(true);
+      setAdSdkTimedOut(false);
+    } else {
+      setAdSdkReady(false);
+      setAdSdkTimedOut(false);
+    }
 
     // Wait cleanly for the primary sad.min.js script without prematurely destroying it
     void reloadAdsgramSdkScript(false).then((loaded) => {
@@ -124,7 +172,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
         setAdSdkReady(true);
       } else if (typeof window.show_12596147 === 'function') {
-        // Primary Adsgram script explicitly failed to load — let Monetag serve immediately
         setAdSdkReady(true);
       }
     });
@@ -135,6 +182,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         warmUpAdsgramController(primaryBlockTarget, adsgramBlockId2);
         setAdSdkReady(true);
         window.clearInterval(interval);
+      } else if (typeof window.show_12596147 === 'function') {
+        setAdSdkReady(true);
       }
     }, 250);
 

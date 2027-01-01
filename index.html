@@ -21,7 +21,35 @@
     <link rel="preload" as="script" href="https://sad.adsgram.ai/js/sad.min.js" />
     <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script>
+      (function () {
+        try {
+          var tg = window.Telegram && window.Telegram.WebApp;
+          if (!tg || !tg.isVersionAtLeast || tg.isVersionAtLeast('6.9')) return;
+          var p = 'tg_cs_fallback_';
+          var shim = {
+            getItem: function (k, cb) { try { cb && cb(null, localStorage.getItem(p + k) || ''); } catch (e) { cb && cb(null, ''); } },
+            getItems: function (ks, cb) { var o = {}; (ks || []).forEach(function (k) { try { o[k] = localStorage.getItem(p + k) || ''; } catch (e) { o[k] = ''; } }); cb && cb(null, o); },
+            setItem: function (k, v, cb) { try { localStorage.setItem(p + k, String(v == null ? '' : v)); cb && cb(null, true); } catch (e) { cb && cb(null, false); } },
+            removeItem: function (k, cb) { try { localStorage.removeItem(p + k); cb && cb(null, true); } catch (e) { cb && cb(null, false); } },
+            removeItems: function (ks, cb) { (ks || []).forEach(function (k) { try { localStorage.removeItem(p + k); } catch (e) {} }); cb && cb(null, true); },
+            getKeys: function (cb) { var arr = []; try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(p) === 0) arr.push(k.slice(p.length)); } } catch (e) {} cb && cb(null, arr); },
+            __leafShimmed: true
+          };
+          try {
+            Object.defineProperty(tg, 'CloudStorage', { configurable: true, enumerable: true, get: function () { return shim; } });
+          } catch (e) {
+            if (tg.CloudStorage) {
+              Object.keys(shim).forEach(function (m) {
+                try { tg.CloudStorage[m] = shim[m]; } catch (err) {}
+              });
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script src="https://sad.adsgram.ai/js/sad.min.js" defer></script>
+    <script src="https://libtl.com/sdk.js" data-zone="12596147" data-sdk="show_12596147" async></script>
   </head>
   <body class="bg-[#F4F9F3] text-[#102A1C] antialiased selection:bg-[#BBF7D0] selection:text-[#102A1C]">
     <div id="root"></div>
