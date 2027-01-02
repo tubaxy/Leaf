@@ -47,7 +47,6 @@ interface HomeViewProps {
   adsgramBlockId2?: string;
   settings?: AppSettings;
   busyTaskId?: string | null;
-  adGuardBlocked?: boolean;
   adRetryNonce?: number;
   onNavigate: (tab: TabKey) => void;
   onStartTask: (task: TaskItem) => void;
@@ -71,7 +70,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   adsgramBlockId2,
   settings,
   busyTaskId = null,
-  adGuardBlocked = false,
   adRetryNonce = 0,
   onNavigate,
   onStartTask,
@@ -434,7 +432,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             const isAdBusy = Boolean(primaryAdTask && busyTaskId === primaryAdTask.id);
             const isCooldown = Boolean(primaryAdTask && cooldownMs > 0);
             const isAdWarmingUp = Boolean(
-              primaryAdTask && insideTelegram && !adSdkReady && !adSdkTimedOut && !adGuardBlocked,
+              primaryAdTask && insideTelegram && !adSdkReady && !adSdkTimedOut,
             );
             const isAdNotReady = Boolean(
               primaryAdTask && insideTelegram && (!adSdkReady || adSdkTimedOut),
@@ -459,11 +457,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
                     অ্যাড লোড হচ্ছে...
                   </>
-                ) : adGuardBlocked && !adSdkReady && primaryAdTask ? (
-                  <>
-                    <Play className="h-4 w-4" strokeWidth={2} />
-                    DNS বন্ধ করুন
-                  </>
                 ) : adSdkTimedOut && primaryAdTask && !adSdkReady ? (
                   <>
                     <Play className="h-4 w-4" strokeWidth={2} />
@@ -480,7 +473,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           })()}
         </div>
 
-        {primaryAdTask && insideTelegram && adSdkTimedOut && !adSdkReady && !adGuardBlocked && (
+        {primaryAdTask && insideTelegram && adSdkTimedOut && !adSdkReady && (
           <div className="relative z-10 mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#F5C6C6] bg-[#FEF2F2] px-3 py-2 text-[11px] font-semibold text-[#B91C1C]">
             <span>৫ মিনিটে অ্যাড লোড হয়নি। অ্যাপ থেকে বের হয়ে আবার ঢুকুন।</span>
             <button

@@ -1,18 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
-import { checkAdGuardDnsBlock, reloadAdsgramSdkScript } from '../lib/adguard.ts';
+import { Loader2 } from 'lucide-react';
 import { ADSGRAM_LOAD_TIMEOUT_MS } from '../lib/telegram.ts';
 
 interface SponsoredTaskCardProps {
   blockId: string;
   rewardBdt: number;
   onReward: () => void;
-  onAdGuardDetected?: () => void;
-  onOpenAdGuardTutorial?: () => void;
   onAdLoadTimeout?: () => void;
 }
 
-type LoadStatus = 'loading' | 'ready' | 'dns_blocked';
+type LoadStatus = 'loading' | 'ready';
 
 const SESSION_COMPLETED_KEY = 'leaf_completed_adsgram_tasks_v1';
 const ADV_LOADED_EVENT = 'leaf:adsgram-adv-loaded';
@@ -183,8 +180,6 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   blockId,
   rewardBdt,
   onReward,
-  onAdGuardDetected,
-  onOpenAdGuardTutorial,
   onAdLoadTimeout,
 }) => {
   const ref = useRef<HTMLElement | null>(null);
@@ -194,8 +189,6 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   const activeSignatureRef = useRef<string>('');
   const onRewardRef = useRef(onReward);
   onRewardRef.current = onReward;
-  const onAdGuardDetectedRef = useRef(onAdGuardDetected);
-  onAdGuardDetectedRef.current = onAdGuardDetected;
   const onAdLoadTimeoutRef = useRef(onAdLoadTimeout);
   onAdLoadTimeoutRef.current = onAdLoadTimeout;
 
@@ -209,18 +202,6 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
   const cleanBlockId = blockId.trim();
   const isValidBlock = /^task-\d+$/i.test(cleanBlockId);
   const isTelegram = typeof window !== 'undefined' && Boolean(window.Telegram?.WebApp?.initData);
-
-  const handleRetryLoad = () => {
-    setWaitingNextTask(false);
-    setFreshTaskBanner(false);
-    if (typeof customElements === 'undefined' || !customElements.get('adsgram-task')) {
-      void reloadAdsgramSdkScript().then(() => {
-        setAttempt((prev) => prev + 1);
-      });
-      return;
-    }
-    setAttempt((prev) => prev + 1);
-  };
 
   useEffect(() => {
     const el = ref.current;
@@ -322,7 +303,6 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       if (disposed) return;
       latestTaskSignatureByBlock.delete(normalizeTaskKey(cleanBlockId));
       setStatus('loading');
-      // Normal no-fill / session refresh — NEVER trigger AdGuard warning!
       scheduleBackgroundRecheck(35_000);
     };
 
@@ -330,19 +310,7 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       if (disposed) return;
       latestTaskSignatureByBlock.delete(normalizeTaskKey(cleanBlockId));
       setStatus('loading');
-      void checkAdGuardDnsBlock().then((res) => {
-        if (disposed) return;
-        if (res.blocked) {
-          clearNextPoll();
-          waitingNextTaskRef.current = false;
-          setWaitingNextTask(false);
-          setStatus('dns_blocked');
-          onAdGuardDetectedRef.current?.();
-        } else {
-          // Stay in loading and re-check smoothly for a new task without page refresh
-          scheduleBackgroundRecheck(35_000);
-        }
-      });
+      scheduleBackgroundRecheck(35_000);
     };
 
     const markReadyIfActive = () => {
@@ -401,19 +369,10 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
       if (!disposed) markReadyIfActive();
     }, 250);
 
-    // If after 5 minutes on initial attempt still no task loaded, verify DNS or trigger 5-min modal
+    // If after 5 minutes on initial attempt still no task loaded, trigger 5-min modal
     const timeout = window.setTimeout(() => {
-      if (!disposed && !waitingNextTaskRef.current && !isActionableTaskVisible()) {
-        void checkAdGuardDnsBlock().then((res) => {
-          if (disposed) return;
-          if (res.blocked) {
-            clearNextPoll();
-            setStatus('dns_blocked');
-            onAdGuardDetectedRef.current?.();
-          } else if (attempt === 0) {
-            onAdLoadTimeoutRef.current?.();
-          }
-        });
+      if (!disposed && !waitingNextTaskRef.current && !isActionableTaskVisible() && attempt === 0) {
+        onAdLoadTimeoutRef.current?.();
       }
     }, ADSGRAM_LOAD_TIMEOUT_MS);
 
@@ -461,39 +420,6 @@ export const SponsoredTaskCard: React.FC<SponsoredTaskCardProps> = ({
               <p className="mt-1 text-xs text-[#506C5B]">
                 টাস্ক লোড হতে কিছুটা সময় লাগতে পারে, অনুগ্রহ করে অপেক্ষা করুন।
               </p>
-            </div>
-          )}
-
-          {status === 'dns_blocked' && (
-            <div className="flex flex-col items-center justify-center py-5 text-center">
-              <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FFF3E6] text-[#D97706] ring-1 ring-[#FCD9B6]">
-                <ShieldAlert className="h-5 w-5" />
-              </span>
-              <p className="mt-2.5 text-sm font-extrabold text-[#92400E]">
-                AdGuard / Private DNS চালু আছে!
-              </p>
-              <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#78350F]">
-                অ্যাড ও টাস্ক লোড করতে ফোনের Settings থেকে AdGuard / Private DNS বন্ধ (Off) করুন।
-              </p>
-              <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-                {onOpenAdGuardTutorial && (
-                  <button
-                    type="button"
-                    onClick={onOpenAdGuardTutorial}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#D97706] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#B45309]"
-                  >
-                    বন্ধ করার নিয়ম দেখুন
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRetryLoad}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CBE6D0] bg-white px-4 text-xs font-semibold text-[#0C2316]"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Retry Load
-                </button>
-              </div>
             </div>
           )}
 

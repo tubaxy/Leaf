@@ -1,33 +1,3 @@
-/**
- * Detects whether AdGuard DNS / Private DNS / AdBlocker is blocking Adsgram
- * domains while the user's normal internet connection is active.
- */
-type ProbeStatus = 'ok' | 'timeout' | 'error';
-
-async function probeUrlStatus(url: string, timeoutMs = 6000): Promise<ProbeStatus> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    await fetch(url, {
-      method: 'HEAD',
-      mode: 'no-cors',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    return 'ok';
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return 'timeout';
-    }
-    if (controller.signal.aborted) {
-      return 'timeout';
-    }
-    return 'error';
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
 export function isAnyAdSdkLoaded(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as {
@@ -37,64 +7,11 @@ export function isAnyAdSdkLoaded(): boolean {
   return Boolean(w.Adsgram) || typeof w.show_12596147 === 'function';
 }
 
-export async function checkAdGuardDnsBlock(): Promise<{
-  blocked: boolean;
-  offline: boolean;
-}> {
-  if (typeof window === 'undefined') {
-    return { blocked: false, offline: false };
-  }
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { blocked: false, offline: true };
-  }
-
-  // If either Adsgram or Monetag SDK is already loaded, ads are NOT DNS-blocked.
-  if (isAnyAdSdkLoaded()) {
-    return { blocked: false, offline: false };
-  }
-
-  // First confirm general internet connectivity via our own origin
-  const appStatus = await probeUrlStatus(`${window.location.origin}/?ping=${Date.now()}`, 4500);
-  if (appStatus !== 'ok') {
-    return { blocked: false, offline: true };
-  }
-
-  // Re-check in case an SDK finished loading during the ping
-  if (isAnyAdSdkLoaded()) {
-    return { blocked: false, offline: false };
-  }
-
-  // Probe Adsgram CDN (do NOT probe api.adsgram.ai HEAD /, which causes false positives on mobile ISPs)
-  const cdnFirst = await probeUrlStatus(`https://sad.adsgram.ai/js/sad.min.js?t=${Date.now()}`, 6000);
-  if (cdnFirst !== 'error') {
-    // 'ok' means reachable; 'timeout' means slow network (NOT AdGuard DNS)
-    return { blocked: false, offline: false };
-  }
-
-  // Also probe Monetag CDN — real AdGuard/Private DNS blocks ad networks broadly with immediate DNS error
-  const monetagStatus = await probeUrlStatus(`https://libtl.com/sdk.js?t=${Date.now()}`, 6000);
-  if (monetagStatus !== 'error') {
-    return { blocked: false, offline: false };
-  }
-
-  // Confirm with a second probe after a short delay to rule out transient mobile packet drops
-  await new Promise((resolve) => window.setTimeout(resolve, 400));
-  if (isAnyAdSdkLoaded()) {
-    return { blocked: false, offline: false };
-  }
-  const cdnConfirm = await probeUrlStatus(`https://sad.adsgram.ai/js/sad.min.js?t=${Date.now()}`, 5000);
-  if (cdnConfirm !== 'error') {
-    return { blocked: false, offline: false };
-  }
-
-  return { blocked: true, offline: false };
-}
-
 let inFlightReload: Promise<boolean> | null = null;
 
 /**
  * Waits for an already-present Adsgram `<script>` tag to finish loading, or
- * dynamically reloads it if no valid tag is loading (e.g. after AdGuard DNS is turned off).
+ * dynamically reloads it if no valid tag is loading.
  * Never injects duplicate `sad.min.js` tags concurrently.
  */
 export async function reloadAdsgramSdkScript(forceReplace = false): Promise<boolean> {

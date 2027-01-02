@@ -43,7 +43,6 @@ import { TreeGameView } from './components/TreeGameView.tsx';
 import { WithdrawView } from './components/WithdrawView.tsx';
 import { ProfileView } from './components/ProfileView.tsx';
 import { AdsgramModal } from './components/AdsgramModal.tsx';
-import { AdGuardTutorialModal } from './components/AdGuardTutorialModal.tsx';
 import { AdLoadTimeoutModal } from './components/AdLoadTimeoutModal.tsx';
 import { GlobalNoticeModal } from './components/GlobalNoticeModal.tsx';
 import { SupportWidget } from './components/SupportWidget.tsx';
@@ -54,7 +53,7 @@ import {
   SponsoredAdInterstitial,
   type SponsoredHouseAd,
 } from './components/SponsoredAdInterstitial.tsx';
-import { checkAdGuardDnsBlock, isAnyAdSdkLoaded, reloadAdsgramSdkScript } from './lib/adguard.ts';
+import { reloadAdsgramSdkScript } from './lib/adguard.ts';
 
 const NAV_ITEMS: { id: TabKey; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
@@ -73,8 +72,6 @@ export default function App() {
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [adModalTask, setAdModalTask] = useState<TaskItem | null>(null);
   const [multiAccountDismissed, setMultiAccountDismissed] = useState(false);
-  const [adGuardBlocked, setAdGuardBlocked] = useState(false);
-  const [adGuardModalOpen, setAdGuardModalOpen] = useState(false);
   const [adTimeoutModalOpen, setAdTimeoutModalOpen] = useState(false);
   const [adRetryNonce, setAdRetryNonce] = useState(0);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -173,43 +170,11 @@ export default function App() {
     };
   }, [Boolean(data), refreshBootstrapSilently]);
 
-  useEffect(() => {
-    if (!data) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled || isAnyAdSdkLoaded()) return;
-      void checkAdGuardDnsBlock().then((res) => {
-        if (!cancelled && res.blocked && !isAnyAdSdkLoaded()) {
-          setAdGuardBlocked(true);
-          setAdGuardModalOpen(true);
-          triggerHaptic('error');
-        }
-      });
-    }, 5500);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [Boolean(data)]);
-
   // Preload 5-hour sponsored creative in the background when due
   useEffect(() => {
     if (!data) return;
     preloadDueHouseAdImage();
   }, [Boolean(data)]);
-
-  // Automatically clear any stale AdGuard warning as soon as either ad SDK becomes available
-  useEffect(() => {
-    if (!adGuardBlocked) return;
-    const id = window.setInterval(() => {
-      if (isAnyAdSdkLoaded()) {
-        setAdGuardBlocked(false);
-        setAdGuardModalOpen(false);
-        window.clearInterval(id);
-      }
-    }, 600);
-    return () => window.clearInterval(id);
-  }, [adGuardBlocked]);
 
   const handleAdLoadTimeout = useCallback(() => {
     triggerHaptic('error');
@@ -280,18 +245,13 @@ export default function App() {
         }
         if (!sdkResult.usedSdk) {
           triggerHaptic('error');
-          if (sdkResult.reason === 'adblock') {
-            setAdGuardBlocked(true);
-            setAdGuardModalOpen(true);
-            showToast('error', 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে DNS বন্ধ করুন।');
-          } else if (sdkResult.reason === 'unconfigured') {
+          if (sdkResult.reason === 'unconfigured') {
             showToast('error', 'ভিডিও অ্যাড এই মুহূর্তে সেটআপ করা হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
           } else {
             showToast('error', 'ভিডিও অ্যাড দেখে আয় করতে Telegram এর ভেতরে অ্যাপ ওপেন করুন।');
           }
           return;
         }
-        setAdGuardBlocked(false);
         if (sdkResult.done) {
           await finishTaskCompletion(task, 'adsgram');
         } else {
@@ -512,23 +472,6 @@ export default function App() {
             </span>
           </div>
         )}
-        {!isTreeView && adGuardBlocked && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#F5D799] bg-[#FFFBEB] p-3.5 text-xs text-[#78350F] shadow-xs">
-            <div className="flex items-start gap-2.5">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
-              <span>
-                <b>AdGuard / Private DNS চালু আছে!</b> অ্যাড ও টাস্ক চালু করতে AdGuard DNS বন্ধ করুন।
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAdGuardModalOpen(true)}
-              className="shrink-0 rounded-xl bg-[#D97706] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#B45309]"
-            >
-              বন্ধ করার নিয়ম (Tutorial)
-            </button>
-          </div>
-        )}
         {!isTreeView && data.user.isBanned && (
           <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#F5C6C6] bg-[#FEF2F2] p-3.5 text-xs font-semibold text-[#B91C1C]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -545,7 +488,6 @@ export default function App() {
             adsgramBlockId2={data.adsgramBlockId2}
             settings={data.settings}
             busyTaskId={busyTaskId}
-            adGuardBlocked={adGuardBlocked}
             adRetryNonce={adRetryNonce}
             onNavigate={setActiveTab}
             onStartTask={handleStartTask}
@@ -563,14 +505,8 @@ export default function App() {
             leafStreak={data.user.leafStreak}
             adsgramTaskBlockId={data.adsgramTaskBlockId}
             settings={data.settings}
-            adGuardBlocked={adGuardBlocked}
             onStartTask={handleStartTask}
             onSponsoredTaskReward={handleSponsoredTaskReward}
-            onAdGuardDetected={() => {
-              setAdGuardBlocked(true);
-              setAdGuardModalOpen(true);
-            }}
-            onOpenAdGuardTutorial={() => setAdGuardModalOpen(true)}
             onAdLoadTimeout={handleAdLoadTimeout}
             onNotify={showToast}
           />
@@ -723,19 +659,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {/* AdGuard DNS Warning & Off Tutorial Modal */}
-      <AdGuardTutorialModal
-        open={adGuardModalOpen && !houseAdState}
-        detectedBlocked={adGuardBlocked}
-        onClose={() => setAdGuardModalOpen(false)}
-        onResolved={() => {
-          setAdGuardBlocked(false);
-          setAdGuardModalOpen(false);
-          setAdRetryNonce((n) => n + 1);
-          showToast('success', '🎉 AdGuard DNS বন্ধ হয়েছে! এখন সব অ্যাড ও টাস্ক চলবে।');
-        }}
-      />
 
       {/* 5-Minute Ad Load Timeout Popup */}
       <AdLoadTimeoutModal

@@ -1,5 +1,4 @@
 import {
-  checkAdGuardDnsBlock,
   reloadAdsgramSdkScript,
   reloadMonetagSdkScript,
 } from './adguard.ts';
@@ -623,7 +622,6 @@ export async function tryShowAdsgramSdk(
   reason?:
     | 'unconfigured'
     | 'outside_telegram'
-    | 'adblock'
     | 'no_fill'
     | 'too_long_session'
     | 'rate_limit'
@@ -720,7 +718,7 @@ export async function tryShowAdsgramSdk(
 
       if (!loaded || !window.Adsgram) {
         if (PRIMARY_AD_NETWORK !== 'monetag') {
-          // Prefer Monetag immediately if ready before ever showing an AdGuard warning
+          // Prefer Monetag immediately if ready
           const monetagRes = await tryShowMonetagRewardedInterstitial();
           if (monetagRes.done) {
             lastAdCompletedAt = Date.now();
@@ -729,16 +727,6 @@ export async function tryShowAdsgramSdk(
           if (monetagRes.usedSdk) {
             return monetagRes;
           }
-        }
-
-        const dnsCheck = await checkAdGuardDnsBlock();
-        if (dnsCheck.blocked) {
-          return {
-            usedSdk: false,
-            done: false,
-            reason: 'adblock',
-            message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
-          };
         }
 
         return {
@@ -857,18 +845,6 @@ export async function tryShowAdsgramSdk(
     }
 
     const rawMsg = lastResult?.rawMsg || '';
-    if (!rawMsg || /fetch|network|error|failed|load|blocked/i.test(rawMsg)) {
-      const dnsCheck = await checkAdGuardDnsBlock();
-      if (dnsCheck.blocked) {
-        return {
-          usedSdk: false,
-          done: false,
-          reason: 'adblock',
-          message: 'AdGuard / Private DNS চালু আছে! অ্যাড দেখতে এটি বন্ধ করুন।',
-        };
-      }
-    }
-
     if (lastResult?.bannerNotFound) {
       return {
         usedSdk: true,
