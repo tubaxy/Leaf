@@ -182,7 +182,7 @@ export default function App() {
   }, []);
 
   const finishTaskCompletion = useCallback(
-    async (task: TaskItem, source: 'miniapp' | 'adsgram') => {
+    async (task: TaskItem, source: 'miniapp' | 'adsgram' | 'cleanads') => {
       setBusyTaskId(task.id);
       try {
         const res = await completeTask(task.id, source);
@@ -193,6 +193,13 @@ export default function App() {
         }
         if (res.payload) setData(res.payload);
         triggerHaptic('success');
+        if (res.s2sPending) {
+          showToast('success', 'অ্যাড সম্পন্ন হয়েছে! বোনাস কয়েক সেকেন্ডের মধ্যে ব্যালেন্সে যোগ হবে।');
+          window.setTimeout(() => {
+            void refreshBootstrapSilently(true);
+          }, 3000);
+          return;
+        }
         showToast('success', `+৳${(res.rewardBdt ?? task.rewardBdt).toFixed(2)} added to your balance!`);
       } catch {
         triggerHaptic('error');
@@ -201,7 +208,7 @@ export default function App() {
         setBusyTaskId(null);
       }
     },
-    [showToast],
+    [refreshBootstrapSilently, showToast],
   );
 
   const handleStartTask = useCallback(
@@ -238,7 +245,7 @@ export default function App() {
         setBusyTaskId(task.id);
         let sdkResult: Awaited<ReturnType<typeof tryShowAdsgramSdk>>;
         try {
-          sdkResult = await tryShowAdsgramSdk(blockId, backupBlockId);
+          sdkResult = await tryShowAdsgramSdk(blockId, backupBlockId, data?.user?.telegramId);
         } finally {
           adWatchLockRef.current = false;
           setBusyTaskId(null);
@@ -253,7 +260,7 @@ export default function App() {
           return;
         }
         if (sdkResult.done) {
-          await finishTaskCompletion(task, 'adsgram');
+          await finishTaskCompletion(task, sdkResult.network === 'cleanads' ? 'cleanads' : 'adsgram');
         } else {
           triggerHaptic('error');
           if (sdkResult.reason === 'timeout' || sdkResult.reason === 'too_long_session') {
@@ -277,7 +284,14 @@ export default function App() {
       }
       await finishTaskCompletion(task, 'miniapp');
     },
-    [data?.adsgramBlockId, data?.adsgramBlockId2, data?.settings?.channelUrl, finishTaskCompletion, showToast],
+    [
+      data?.adsgramBlockId,
+      data?.adsgramBlockId2,
+      data?.settings?.channelUrl,
+      data?.user?.telegramId,
+      finishTaskCompletion,
+      showToast,
+    ],
   );
 
   const handleAdModalClaim = useCallback(

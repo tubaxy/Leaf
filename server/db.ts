@@ -86,6 +86,9 @@ const BIRD_STATES_FILE = path.join(DATA_DIR, 'bird-states.json');
 const GIFT_CODES_FILE = path.join(DATA_DIR, 'gift-codes.json');
 const DEVICE_BINDINGS_FILE = path.join(DATA_DIR, 'device-bindings.json');
 const PENDING_REFERRALS_FILE = path.join(DATA_DIR, 'pending-referrals.json');
+const CLEANADS_IMPRESSIONS_FILE = path.join(DATA_DIR, 'cleanads-impressions.json');
+const CLEANADS_IMPRESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const CLEANADS_IMPRESSION_MAX = 20_000;
 const BIRD_EGG_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours per egg cycle
 const PENDING_REFERRAL_TTL_MS = 72 * 60 * 60 * 1000; // 72 hours
 export const MINI_APP_CTA_TEXT = 'ইনকাম করুন | LEAF 🍃';
@@ -292,10 +295,115 @@ function saveDeviceBindings(records: Record<string, DeviceBindingRecord>): void 
   scheduleDeviceBindingsFlush();
 }
 
+let cleanAdsImpressionsLoaded = false;
+let cleanAdsImpressionsDirty = false;
+let cleanAdsImpressionsWriting = false;
+let cleanAdsImpressionsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+const cleanAdsImpressionsMemory = new Map<string, number>();
+
+function ensureCleanAdsImpressionsLoaded(): void {
+  if (cleanAdsImpressionsLoaded) return;
+  cleanAdsImpressionsLoaded = true;
+  try {
+    if (!fs.existsSync(CLEANADS_IMPRESSIONS_FILE)) return;
+    const raw = fs.readFileSync(CLEANADS_IMPRESSIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    if (!parsed || typeof parsed !== 'object') return;
+    const cutoff = Date.now() - CLEANADS_IMPRESSION_TTL_MS;
+    for (const [k, ts] of Object.entries(parsed)) {
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts >= cutoff) {
+        cleanAdsImpressionsMemory.set(k, ts);
+      }
+    }
+  } catch {
+    // Fallback cleanly to empty in-memory map if disk read fails
+  }
+}
+
+function serializeCleanAdsImpressions(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, ts] of cleanAdsImpressionsMemory.entries()) {
+    out[k] = ts;
+  }
+  return out;
+}
+
+function flushCleanAdsImpressionsSync(): void {
+  if (!cleanAdsImpressionsDirty) return;
+  cleanAdsImpressionsDirty = false;
+  if (cleanAdsImpressionsFlushTimer) {
+    clearTimeout(cleanAdsImpressionsFlushTimer);
+    cleanAdsImpressionsFlushTimer = null;
+  }
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmp = `${CLEANADS_IMPRESSIONS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(serializeCleanAdsImpressions()), 'utf8');
+    fs.renameSync(tmp, CLEANADS_IMPRESSIONS_FILE);
+  } catch (err) {
+    console.error('saveCleanAdsImpressions disk write error (kept in memory):', err);
+  }
+}
+
+function scheduleCleanAdsImpressionsFlush(): void {
+  cleanAdsImpressionsDirty = true;
+  if (cleanAdsImpressionsFlushTimer) return;
+  cleanAdsImpressionsFlushTimer = setTimeout(async () => {
+    cleanAdsImpressionsFlushTimer = null;
+    if (!cleanAdsImpressionsDirty || cleanAdsImpressionsWriting) return;
+    cleanAdsImpressionsWriting = true;
+    cleanAdsImpressionsDirty = false;
+    try {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${CLEANADS_IMPRESSIONS_FILE}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify(serializeCleanAdsImpressions()), 'utf8');
+      await fs.promises.rename(tmp, CLEANADS_IMPRESSIONS_FILE);
+    } catch (err) {
+      console.error('saveCleanAdsImpressions disk write error (kept in memory):', err);
+    } finally {
+      cleanAdsImpressionsWriting = false;
+      if (cleanAdsImpressionsDirty) {
+        scheduleCleanAdsImpressionsFlush();
+      }
+    }
+  }, 3000);
+  cleanAdsImpressionsFlushTimer.unref?.();
+}
+
+/**
+ * Atomically records a CleanAds impression ID if it has not been processed yet.
+ * Returns true on first sight (safe to grant reward), false on duplicate.
+ */
+export function markCleanAdsImpressionSeen(impId: string): boolean {
+  const cleanId = impId.trim();
+  if (!cleanId) return false;
+  ensureCleanAdsImpressionsLoaded();
+  const now = Date.now();
+  if (cleanAdsImpressionsMemory.has(cleanId)) {
+    return false;
+  }
+  if (cleanAdsImpressionsMemory.size >= CLEANADS_IMPRESSION_MAX) {
+    const cutoff = now - CLEANADS_IMPRESSION_TTL_MS;
+    for (const [k, ts] of cleanAdsImpressionsMemory.entries()) {
+      if (ts < cutoff) cleanAdsImpressionsMemory.delete(k);
+    }
+    if (cleanAdsImpressionsMemory.size >= CLEANADS_IMPRESSION_MAX) {
+      const oldestKey = cleanAdsImpressionsMemory.keys().next().value;
+      if (oldestKey) cleanAdsImpressionsMemory.delete(oldestKey);
+    }
+  }
+  cleanAdsImpressionsMemory.set(cleanId, now);
+  scheduleCleanAdsImpressionsFlush();
+  return true;
+}
+
 if (typeof process !== 'undefined' && process.once) {
   const flushCaches = () => {
     flushPendingReferralsSync();
     flushDeviceBindingsSync();
+    flushCleanAdsImpressionsSync();
   };
   process.once('SIGTERM', flushCaches);
   process.once('SIGINT', flushCaches);

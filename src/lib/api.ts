@@ -105,8 +105,14 @@ export async function fetchBootstrap(refCode?: string): Promise<AppBootstrapPayl
 
 export async function completeTask(
   taskId: string,
-  source: 'miniapp' | 'adsgram' = 'miniapp',
-): Promise<{ ok: boolean; error?: string; rewardBdt?: number; payload?: AppBootstrapPayload }> {
+  source: 'miniapp' | 'adsgram' | 'cleanads' = 'miniapp',
+): Promise<{
+  ok: boolean;
+  error?: string;
+  rewardBdt?: number;
+  s2sPending?: boolean;
+  payload?: AppBootstrapPayload;
+}> {
   const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/complete`, {
     method: 'POST',
     headers: headers(),

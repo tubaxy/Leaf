@@ -2,9 +2,10 @@ export function isAnyAdSdkLoaded(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as {
     Adsgram?: unknown;
+    CleanAds?: unknown;
     show_12596147?: unknown;
   };
-  return Boolean(w.Adsgram) || typeof w.show_12596147 === 'function';
+  return Boolean(w.Adsgram) || Boolean(w.CleanAds) || typeof w.show_12596147 === 'function';
 }
 
 let inFlightReload: Promise<boolean> | null = null;
@@ -162,4 +163,78 @@ export async function reloadMonetagSdkScript(): Promise<boolean> {
 
   return inFlightMonetagLoad;
 }
+
+let inFlightCleanAdsLoad: Promise<boolean> | null = null;
+
+export async function reloadCleanAdsSdkScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as { CleanAds?: { init?: unknown } };
+  if (w.CleanAds && typeof w.CleanAds.init === 'function') return true;
+  if (inFlightCleanAdsLoad) return inFlightCleanAdsLoad;
+
+  inFlightCleanAdsLoad = new Promise<boolean>((resolve) => {
+    const isReady = () => Boolean(w.CleanAds && typeof w.CleanAds.init === 'function');
+    const finish = () => {
+      inFlightCleanAdsLoad = null;
+      resolve(isReady());
+    };
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src*="api.cleanads.ai/sdk/v1.js"]',
+    );
+    if (existing && existing.dataset.cleanadsFailed !== '1') {
+      const start = Date.now();
+      const poll = window.setInterval(() => {
+        if (isReady()) {
+          window.clearInterval(poll);
+          finish();
+          return;
+        }
+        if (existing.dataset.cleanadsFailed === '1' || Date.now() - start > 7000) {
+          window.clearInterval(poll);
+          existing.dataset.cleanadsFailed = '1';
+          finish();
+        }
+      }, 150);
+      existing.addEventListener(
+        'error',
+        () => {
+          existing.dataset.cleanadsFailed = '1';
+        },
+        { once: true },
+      );
+      return;
+    }
+
+    const oldFailed = document.querySelectorAll<HTMLScriptElement>(
+      'script[src*="api.cleanads.ai/sdk/v1.js"][data-cleanads-failed="1"]',
+    );
+    oldFailed.forEach((node) => node.remove());
+
+    const script = document.createElement('script');
+    script.src = 'https://api.cleanads.ai/sdk/v1.js';
+    script.async = true;
+
+    const timeout = window.setTimeout(() => {
+      if (!isReady()) {
+        script.dataset.cleanadsFailed = '1';
+      }
+      finish();
+    }, 7000);
+
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      finish();
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      script.dataset.cleanadsFailed = '1';
+      finish();
+    };
+    document.head.appendChild(script);
+  });
+
+  return inFlightCleanAdsLoad;
+}
+
 

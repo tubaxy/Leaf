@@ -1,5 +1,6 @@
 import {
   reloadAdsgramSdkScript,
+  reloadCleanAdsSdkScript,
   reloadMonetagSdkScript,
 } from './adguard.ts';
 
@@ -55,9 +56,16 @@ declare global {
   interface Window {
     Telegram?: { WebApp?: TelegramWebAppInstance };
     Adsgram?: { init: (opts: { blockId: string; debug?: boolean }) => AdsgramController };
+    CleanAds?: {
+      init: (opts: { placementId: string; userId?: string; test?: boolean }) => {
+        show: () => Promise<unknown>;
+      };
+    };
     show_12596147?: () => Promise<unknown>;
   }
 }
+
+export const CLEANADS_PLACEMENT_ID = 'pl_P2Oy1mrwLASv';
 
 export function initTelegramWebApp() {
   const tg = window.Telegram?.WebApp;
@@ -589,6 +597,75 @@ export async function tryShowMonetagRewardedInterstitial(): Promise<{
   }
 }
 
+export async function tryShowCleanAdsRewarded(
+  userId?: number | string,
+): Promise<{
+  usedSdk: boolean;
+  done: boolean;
+  noFillOrError?: boolean;
+  message?: string;
+}> {
+  if (typeof window === 'undefined') {
+    return { usedSdk: false, done: false, noFillOrError: true };
+  }
+  if (!window.CleanAds || typeof window.CleanAds.init !== 'function') {
+    await reloadCleanAdsSdkScript();
+  }
+  if (!window.CleanAds || typeof window.CleanAds.init !== 'function') {
+    return {
+      usedSdk: false,
+      done: false,
+      noFillOrError: true,
+      message: 'এই মুহূর্তে কোনো অ্যাড লোড হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+    };
+  }
+
+  let timeoutId: number | null = null;
+  try {
+    const cleanUserId = userId !== undefined && userId !== null ? String(userId).trim() : '';
+    const ad = window.CleanAds.init({
+      placementId: CLEANADS_PLACEMENT_ID,
+      userId: cleanUserId,
+      test: false,
+    });
+    await Promise.race([
+      ad.show(),
+      new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          reject({ reason: 'error', message: 'CleanAds ad timed out' });
+        }, 180_000);
+      }),
+    ]);
+    return { usedSdk: true, done: true, message: '' };
+  } catch (err) {
+    const reason =
+      err && typeof err === 'object' && 'reason' in err && typeof err.reason === 'string'
+        ? err.reason.toLowerCase()
+        : '';
+    if (reason === 'closed_early') {
+      return {
+        usedSdk: true,
+        done: false,
+        noFillOrError: false,
+        message: 'অ্যাড সম্পূর্ণ দেখার আগেই বন্ধ করা হয়েছে। বোনাস পেতে পুরো অ্যাড দেখুন।',
+      };
+    }
+    if (reason) {
+      console.warn('[CleanAds] show() rejected:', reason);
+    }
+    return {
+      usedSdk: true,
+      done: false,
+      noFillOrError: true,
+      message: 'এই মুহূর্তে কোনো অ্যাড পাওয়া যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+    };
+  } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
+  }
+}
+
 let adFlowInProgress = false;
 let lastAdsgramFailureAt = 0;
 
@@ -611,14 +688,16 @@ export function releaseAdFlowLock(): void {
  * (ADSGRAM_FALLBACK_AFTER_MS — or 4s if Adsgram just timed out within 90s);
  * if an Adsgram ad starts playing, it runs uninterrupted for up to 3 minutes.
  * If Adsgram fails to start / has no fill / api.adsgram.ai is down, it falls
- * back promptly to Monetag Rewarded Interstitial (show_12596147).
+ * back to CleanAds Rewarded (pl_P2Oy1mrwLASv), then Monetag Rewarded Interstitial.
  */
 export async function tryShowAdsgramSdk(
   blockId: string,
   fallbackBlockId?: string | null,
+  userId?: number | string,
 ): Promise<{
   usedSdk: boolean;
   done: boolean;
+  network?: 'adsgram' | 'cleanads' | 'monetag';
   reason?:
     | 'unconfigured'
     | 'outside_telegram'
@@ -653,15 +732,42 @@ export async function tryShowAdsgramSdk(
       await new Promise((resolve) => window.setTimeout(resolve, remainingCooldown));
     }
 
+    const runBackupWaterfall = async (): Promise<{
+      usedSdk: boolean;
+      done: boolean;
+      network?: 'cleanads' | 'monetag';
+      message?: string;
+    }> => {
+      const cleanAdsRes = await tryShowCleanAdsRewarded(userId);
+      if (cleanAdsRes.done) {
+        lastAdCompletedAt = Date.now();
+        return { usedSdk: true, done: true, network: 'cleanads', message: '' };
+      }
+      // If a real CleanAds ad played and user closed early, never stack Monetag on top
+      if (cleanAdsRes.usedSdk && !cleanAdsRes.noFillOrError) {
+        return { ...cleanAdsRes, network: 'cleanads' };
+      }
+
+      const monetagRes = await tryShowMonetagRewardedInterstitial();
+      if (monetagRes.done) {
+        lastAdCompletedAt = Date.now();
+        return { usedSdk: true, done: true, network: 'monetag', message: '' };
+      }
+      if (monetagRes.usedSdk) {
+        return { ...monetagRes, network: 'monetag' };
+      }
+      return { usedSdk: false, done: false };
+    };
+
     // Temporary switch: Monetag only (change PRIMARY_AD_NETWORK to 'adsgram' to restore)
     if (PRIMARY_AD_NETWORK === 'monetag_only') {
       const monetagOnly = await tryShowMonetagRewardedInterstitial();
       if (monetagOnly.done) {
         lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, message: '' };
+        return { usedSdk: true, done: true, network: 'monetag', message: '' };
       }
       return monetagOnly.usedSdk
-        ? monetagOnly
+        ? { ...monetagOnly, network: 'monetag' }
         : {
             usedSdk: true,
             done: false,
@@ -670,35 +776,34 @@ export async function tryShowAdsgramSdk(
           };
     }
 
-    // Temporary switch: Monetag primary, Adsgram backup (set PRIMARY_AD_NETWORK = 'adsgram' to restore)
+    // Temporary switch: Monetag primary, Adsgram + CleanAds backup
     if (PRIMARY_AD_NETWORK === 'monetag') {
       const monetagPrimary = await tryShowMonetagRewardedInterstitial();
       if (monetagPrimary.done) {
         lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, message: '' };
+        return { usedSdk: true, done: true, network: 'monetag', message: '' };
       }
-      // If a real Monetag ad played and user simply closed it early, don't stack Adsgram on top
       if (monetagPrimary.usedSdk && !monetagPrimary.noFillOrError) {
-        return monetagPrimary;
+        return { ...monetagPrimary, network: 'monetag' };
       }
-      // Otherwise fall through to Adsgram backup below
       if (!initialId) {
+        const cleanAdsBackup = await tryShowCleanAdsRewarded(userId);
+        if (cleanAdsBackup.done) {
+          lastAdCompletedAt = Date.now();
+          return { usedSdk: true, done: true, network: 'cleanads', message: '' };
+        }
+        if (cleanAdsBackup.usedSdk) return { ...cleanAdsBackup, network: 'cleanads' };
         return monetagPrimary.usedSdk
-          ? monetagPrimary
+          ? { ...monetagPrimary, network: 'monetag' }
           : { usedSdk: false, done: false, reason: 'unconfigured' };
       }
     }
 
-    // If Adsgram isn't configured at all, try Monetag directly if ready
+    // If Adsgram isn't configured at all, try CleanAds -> Monetag directly
     if (!initialId) {
-      const monetagRes = await tryShowMonetagRewardedInterstitial();
-      if (monetagRes.done) {
-        lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, message: '' };
-      }
-      return monetagRes.usedSdk
-        ? monetagRes
-        : { usedSdk: false, done: false, reason: 'unconfigured' };
+      const backupRes = await runBackupWaterfall();
+      if (backupRes.usedSdk) return backupRes;
+      return { usedSdk: false, done: false, reason: 'unconfigured' };
     }
 
     const recentlyDown =
@@ -706,7 +811,7 @@ export async function tryShowAdsgramSdk(
     const priorityBudgetMs = recentlyDown ? 4_000 : ADSGRAM_FALLBACK_AFTER_MS;
     const adsgramDeadline = Date.now() + priorityBudgetMs;
 
-    // Ensure Adsgram SDK is loaded first (give Adsgram priority before falling back to Monetag)
+    // Ensure Adsgram SDK is loaded first (give Adsgram priority before falling back)
     if (!window.Adsgram) {
       let loaded = await waitForAdsgramSdk(recentlyDown ? 2000 : 4000);
       if (!loaded || !window.Adsgram) {
@@ -718,22 +823,15 @@ export async function tryShowAdsgramSdk(
 
       if (!loaded || !window.Adsgram) {
         if (PRIMARY_AD_NETWORK !== 'monetag') {
-          // Prefer Monetag immediately if ready
-          const monetagRes = await tryShowMonetagRewardedInterstitial();
-          if (monetagRes.done) {
-            lastAdCompletedAt = Date.now();
-            return { usedSdk: true, done: true, message: '' };
-          }
-          if (monetagRes.usedSdk) {
-            return monetagRes;
-          }
+          const backupRes = await runBackupWaterfall();
+          if (backupRes.usedSdk) return backupRes;
         }
 
         return {
           usedSdk: true,
           done: false,
           reason: 'timeout',
-          message: 'এই মুহূর্তে কোনো অ্যাড (Adsgram/Monetag) লোড হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+          message: 'এই মুহূর্তে কোনো অ্যাড (Adsgram/CleanAds/Monetag) লোড হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
         };
       }
     }
@@ -771,17 +869,17 @@ export async function tryShowAdsgramSdk(
       if (res.done) {
         lastAdsgramFailureAt = 0;
         lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, message: '' };
+        return { usedSdk: true, done: true, network: 'adsgram', message: '' };
       }
 
-      // If an Adsgram ad actually started (or user skipped it), NEVER launch Monetag on top!
+      // If an Adsgram ad actually started (or user skipped it), NEVER launch another ad on top!
       if (res.skipped || res.adStarted) {
         lastAdsgramFailureAt = 0;
         stopTryingAdsgram = true;
         break;
       }
 
-      // Rate-limited by Adsgram — fall back to Monetag immediately
+      // Rate-limited by Adsgram — fall back immediately
       if (res.nonStopShow) {
         stopTryingAdsgram = true;
         break;
@@ -797,6 +895,7 @@ export async function tryShowAdsgramSdk(
       return {
         usedSdk: true,
         done: false,
+        network: 'adsgram',
         message: 'অ্যাড সম্পূর্ণ দেখার আগেই বন্ধ করা হয়েছে। বোনাস পেতে পুরো অ্যাড দেখুন।',
       };
     }
@@ -805,16 +904,10 @@ export async function tryShowAdsgramSdk(
       lastAdsgramFailureAt = Date.now();
     }
 
-    // If Monetag was primary and already failed/no-filled, skip re-calling Monetag a second time
+    // Fallback waterfall: CleanAds -> Monetag
     if (PRIMARY_AD_NETWORK !== 'monetag') {
-      const monetagFallback = await tryShowMonetagRewardedInterstitial();
-      if (monetagFallback.done) {
-        lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, message: '' };
-      }
-      if (monetagFallback.usedSdk) {
-        return monetagFallback;
-      }
+      const backupRes = await runBackupWaterfall();
+      if (backupRes.usedSdk) return backupRes;
     }
 
     if (lastResult?.nonStopShow) {

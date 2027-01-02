@@ -27,6 +27,7 @@ import {
   hatchBirdEggForUser,
   isSupabaseConfigured,
   listAdminGiftCodes,
+  markCleanAdsImpressionSeen,
   performTreeAction,
   postWithdrawalToPaymentGroup,
   redeemGiftCodeForUser,
@@ -423,7 +424,20 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid task identifier.' });
         return;
       }
-      const source = req.body?.source === 'adsgram' ? 'adsgram' : 'miniapp';
+      const rawSource = req.body?.source;
+      const source =
+        rawSource === 'adsgram'
+          ? 'adsgram'
+          : rawSource === 'cleanads'
+            ? 'cleanads'
+            : 'miniapp';
+      // When CleanAds S2S callback secret is configured, rewards are granted strictly
+      // via the verified GET /api/cleanads/callback webhook to prevent double-crediting.
+      if (source === 'cleanads' && process.env.CLEANADS_CALLBACK_SECRET?.trim()) {
+        const payload = await ensureUserAndBootstrap({ telegramId: identity.telegramId });
+        res.json({ ok: true, s2sPending: true, payload });
+        return;
+      }
       const result = await completeTaskForUser(identity.telegramId, taskId, source);
       if (!result.ok) {
         res.status(400).json({ error: result.error });
@@ -582,6 +596,78 @@ async function startServer() {
     } catch (err) {
       console.error('Adsgram S2S error:', err);
       res.status(500).json({ error: 'Callback error' });
+    }
+  });
+
+  // CleanAds Server-to-Server (S2S) rewarded ad verification callback
+  // Format: GET /api/cleanads/callback?imp_id=...&placement_id=...&user_id=...&ts=...&sig=...
+  app.get('/api/cleanads/callback', async (req: Request, res: Response) => {
+    try {
+      const secret = process.env.CLEANADS_CALLBACK_SECRET?.trim();
+      if (!secret) {
+        res.status(503).send('S2S callback is not configured.');
+        return;
+      }
+
+      const impId = typeof req.query.imp_id === 'string' ? req.query.imp_id.trim() : '';
+      const placementId =
+        typeof req.query.placement_id === 'string' ? req.query.placement_id.trim() : '';
+      const userIdRaw = typeof req.query.user_id === 'string' ? req.query.user_id.trim() : '';
+      const tsRaw = typeof req.query.ts === 'string' ? req.query.ts.trim() : '';
+      const sig = typeof req.query.sig === 'string' ? req.query.sig.trim().toLowerCase() : '';
+
+      if (!impId || !tsRaw || !sig) {
+        res.status(400).send('missing params');
+        return;
+      }
+      if (!/^[a-zA-Z0-9_-]{3,128}$/.test(impId) || !/^[0-9a-f]{64}$/.test(sig)) {
+        res.status(400).send('invalid params');
+        return;
+      }
+
+      const expectedPlacement = process.env.CLEANADS_PLACEMENT_ID?.trim();
+      if (expectedPlacement && placementId && placementId !== expectedPlacement) {
+        res.status(403).send('placement mismatch');
+        return;
+      }
+
+      const expectedSig = crypto
+        .createHmac('sha256', secret)
+        .update(`${impId}:${userIdRaw}:${tsRaw}`)
+        .digest('hex');
+
+      const expectedBuf = Buffer.from(expectedSig, 'utf8');
+      const providedBuf = Buffer.from(sig, 'utf8');
+      if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+        res.status(403).send('bad signature');
+        return;
+      }
+
+      const tsSec = Number(tsRaw);
+      if (!Number.isFinite(tsSec) || Math.abs(Date.now() / 1000 - tsSec) > 3600) {
+        res.status(403).send('stale');
+        return;
+      }
+
+      const userid = Number(userIdRaw);
+      if (!Number.isSafeInteger(userid) || userid <= 0) {
+        res.status(400).send('invalid user_id');
+        return;
+      }
+
+      if (!markCleanAdsImpressionSeen(impId)) {
+        res.status(200).send('ok');
+        return;
+      }
+
+      const result = await completeTaskForUser(userid, 'adsgram-reward-1', 'cleanads_s2s');
+      if (!result.ok) {
+        console.warn('[CleanAds S2S] Reward not credited:', result.error);
+      }
+      res.status(200).send('ok');
+    } catch (err) {
+      console.error('CleanAds S2S error:', err);
+      res.status(500).send('Callback error');
     }
   });
 
