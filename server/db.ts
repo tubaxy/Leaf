@@ -97,63 +97,100 @@ interface PendingReferralEntry {
 }
 
 const pendingReferralsMemory = new Map<string, PendingReferralEntry>();
+let pendingReferralsLoaded = false;
+let pendingReferralsFlushTimer: NodeJS.Timeout | null = null;
+let pendingReferralsWriting = false;
+let pendingReferralsDirty = false;
 
-function loadPendingReferrals(): Record<string, PendingReferralEntry> {
-  const merged: Record<string, PendingReferralEntry> = {};
+function ensurePendingReferralsLoaded(): void {
+  if (pendingReferralsLoaded) return;
+  pendingReferralsLoaded = true;
   try {
     if (fs.existsSync(PENDING_REFERRALS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(PENDING_REFERRALS_FILE, 'utf8')) as unknown;
       if (parsed && typeof parsed === 'object') {
-        Object.assign(merged, parsed as Record<string, PendingReferralEntry>);
+        for (const [k, v] of Object.entries(parsed as Record<string, PendingReferralEntry>)) {
+          if (v && typeof v.updatedAt === 'number') {
+            pendingReferralsMemory.set(k, v);
+          }
+        }
       }
     }
   } catch {
-    // Fallback cleanly to in-memory map if disk read fails
+    // Fallback cleanly to empty in-memory map if disk read fails
   }
-  for (const [k, v] of pendingReferralsMemory.entries()) {
-    const existing = merged[k];
-    if (!existing || v.updatedAt >= existing.updatedAt) {
-      merged[k] = v;
-    }
-  }
-  return merged;
 }
 
-function savePendingReferrals(records: Record<string, PendingReferralEntry>): void {
-  pendingReferralsMemory.clear();
-  for (const [k, v] of Object.entries(records)) {
-    pendingReferralsMemory.set(k, v);
+function serializePendingReferrals(): Record<string, PendingReferralEntry> {
+  const out: Record<string, PendingReferralEntry> = {};
+  for (const [k, v] of pendingReferralsMemory.entries()) {
+    out[k] = v;
+  }
+  return out;
+}
+
+function flushPendingReferralsSync(): void {
+  if (!pendingReferralsDirty) return;
+  pendingReferralsDirty = false;
+  if (pendingReferralsFlushTimer) {
+    clearTimeout(pendingReferralsFlushTimer);
+    pendingReferralsFlushTimer = null;
   }
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     const tmp = `${PENDING_REFERRALS_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(serializePendingReferrals()), 'utf8');
     fs.renameSync(tmp, PENDING_REFERRALS_FILE);
   } catch (err) {
     console.error('savePendingReferrals disk write error (kept in memory):', err);
   }
 }
 
+function schedulePendingReferralsFlush(): void {
+  pendingReferralsDirty = true;
+  if (pendingReferralsFlushTimer) return;
+  pendingReferralsFlushTimer = setTimeout(async () => {
+    pendingReferralsFlushTimer = null;
+    if (!pendingReferralsDirty || pendingReferralsWriting) return;
+    pendingReferralsWriting = true;
+    pendingReferralsDirty = false;
+    try {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${PENDING_REFERRALS_FILE}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify(serializePendingReferrals()), 'utf8');
+      await fs.promises.rename(tmp, PENDING_REFERRALS_FILE);
+    } catch (err) {
+      console.error('savePendingReferrals disk write error (kept in memory):', err);
+    } finally {
+      pendingReferralsWriting = false;
+      if (pendingReferralsDirty) {
+        schedulePendingReferralsFlush();
+      }
+    }
+  }, 2000);
+  pendingReferralsFlushTimer.unref?.();
+}
+
 export function savePendingReferral(telegramId: number, referralCode: string): void {
   const cleanCode = referralCode.trim().replace(/^ref_/i, '');
   if (!telegramId || !cleanCode) return;
-  const all = loadPendingReferrals();
+  ensurePendingReferralsLoaded();
   const cutoff = Date.now() - PENDING_REFERRAL_TTL_MS;
-  for (const [key, entry] of Object.entries(all)) {
+  for (const [key, entry] of pendingReferralsMemory.entries()) {
     if (!entry || typeof entry.updatedAt !== 'number' || entry.updatedAt < cutoff) {
-      delete all[key];
+      pendingReferralsMemory.delete(key);
     }
   }
-  all[String(telegramId)] = { referralCode: cleanCode, updatedAt: Date.now() };
-  savePendingReferrals(all);
+  pendingReferralsMemory.set(String(telegramId), { referralCode: cleanCode, updatedAt: Date.now() });
+  schedulePendingReferralsFlush();
 }
 
 export function getPendingReferral(telegramId: number): string {
   if (!telegramId) return '';
-  const all = loadPendingReferrals();
-  const entry = all[String(telegramId)];
+  ensurePendingReferralsLoaded();
+  const entry = pendingReferralsMemory.get(String(telegramId));
   if (!entry || Date.now() - entry.updatedAt > PENDING_REFERRAL_TTL_MS) {
     return '';
   }
@@ -162,11 +199,9 @@ export function getPendingReferral(telegramId: number): string {
 
 export function clearPendingReferral(telegramId: number): void {
   if (!telegramId) return;
-  pendingReferralsMemory.delete(String(telegramId));
-  const all = loadPendingReferrals();
-  if (all[String(telegramId)]) {
-    delete all[String(telegramId)];
-    savePendingReferrals(all);
+  ensurePendingReferralsLoaded();
+  if (pendingReferralsMemory.delete(String(telegramId))) {
+    schedulePendingReferralsFlush();
   }
 }
 
@@ -184,23 +219,87 @@ function sanitizeDeviceToken(raw: unknown): string {
   return /^[a-zA-Z0-9_-]{16,80}$/.test(cleaned) ? cleaned : '';
 }
 
+let deviceBindingsCache: Record<string, DeviceBindingRecord> | null = null;
+let deviceBindingsFlushTimer: NodeJS.Timeout | null = null;
+let deviceBindingsWriting = false;
+let deviceBindingsDirty = false;
+
 function loadDeviceBindings(): Record<string, DeviceBindingRecord> {
+  if (deviceBindingsCache !== null) {
+    return deviceBindingsCache;
+  }
   try {
-    if (!fs.existsSync(DEVICE_BINDINGS_FILE)) return {};
+    if (!fs.existsSync(DEVICE_BINDINGS_FILE)) {
+      deviceBindingsCache = {};
+      return deviceBindingsCache;
+    }
     const parsed = JSON.parse(fs.readFileSync(DEVICE_BINDINGS_FILE, 'utf8')) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, DeviceBindingRecord>) : {};
+    deviceBindingsCache =
+      parsed && typeof parsed === 'object' ? (parsed as Record<string, DeviceBindingRecord>) : {};
+    return deviceBindingsCache;
   } catch {
-    return {};
+    deviceBindingsCache = {};
+    return deviceBindingsCache;
   }
 }
 
-function saveDeviceBindings(records: Record<string, DeviceBindingRecord>): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function flushDeviceBindingsSync(): void {
+  if (!deviceBindingsDirty || deviceBindingsCache === null) return;
+  deviceBindingsDirty = false;
+  if (deviceBindingsFlushTimer) {
+    clearTimeout(deviceBindingsFlushTimer);
+    deviceBindingsFlushTimer = null;
   }
-  const tmp = `${DEVICE_BINDINGS_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
-  fs.renameSync(tmp, DEVICE_BINDINGS_FILE);
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmp = `${DEVICE_BINDINGS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(deviceBindingsCache), 'utf8');
+    fs.renameSync(tmp, DEVICE_BINDINGS_FILE);
+  } catch (err) {
+    console.error('saveDeviceBindings disk write error (kept in memory):', err);
+  }
+}
+
+function scheduleDeviceBindingsFlush(): void {
+  deviceBindingsDirty = true;
+  if (deviceBindingsFlushTimer) return;
+  deviceBindingsFlushTimer = setTimeout(async () => {
+    deviceBindingsFlushTimer = null;
+    if (!deviceBindingsDirty || deviceBindingsWriting || deviceBindingsCache === null) return;
+    deviceBindingsWriting = true;
+    deviceBindingsDirty = false;
+    try {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${DEVICE_BINDINGS_FILE}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify(deviceBindingsCache), 'utf8');
+      await fs.promises.rename(tmp, DEVICE_BINDINGS_FILE);
+    } catch (err) {
+      console.error('saveDeviceBindings disk write error (kept in memory):', err);
+    } finally {
+      deviceBindingsWriting = false;
+      if (deviceBindingsDirty) {
+        scheduleDeviceBindingsFlush();
+      }
+    }
+  }, 3000);
+  deviceBindingsFlushTimer.unref?.();
+}
+
+function saveDeviceBindings(records: Record<string, DeviceBindingRecord>): void {
+  deviceBindingsCache = records;
+  scheduleDeviceBindingsFlush();
+}
+
+if (typeof process !== 'undefined' && process.once) {
+  const flushCaches = () => {
+    flushPendingReferralsSync();
+    flushDeviceBindingsSync();
+  };
+  process.once('SIGTERM', flushCaches);
+  process.once('SIGINT', flushCaches);
+  process.once('beforeExit', flushCaches);
 }
 
 const DEVICE_CHECK_EXEMPT_IDS = new Set<number>([8779204998, 9258214326]);
@@ -238,25 +337,35 @@ function resolveOrBindBrowserDevice(params: {
   if (cleanToken && all[cleanToken]) {
     const rec = all[cleanToken];
     let ownerId = Number(rec.ownerTelegramId || 0);
+    let changed = false;
     if (DEVICE_CHECK_EXEMPT_IDS.has(ownerId)) {
       ownerId = params.telegramId;
       rec.ownerTelegramId = params.telegramId;
+      changed = true;
     }
+    const prevLinkedLen = Array.isArray(rec.linkedTelegramIds) ? rec.linkedTelegramIds.length : 0;
     const linked = Array.isArray(rec.linkedTelegramIds)
       ? rec.linkedTelegramIds.filter((id) => !DEVICE_CHECK_EXEMPT_IDS.has(id))
       : [];
+    if (linked.length !== prevLinkedLen) {
+      changed = true;
+    }
     if (!linked.includes(params.telegramId)) {
       linked.push(params.telegramId);
+      changed = true;
     }
 
     const isMulti = ownerId > 0 && ownerId !== params.telegramId;
-    rec.linkedTelegramIds = linked;
-    rec.updatedAt = nowIso;
     if (isMulti && params.recordBlockedReferral) {
       rec.blockedReferralAttempts = Number(rec.blockedReferralAttempts || 0) + 1;
+      changed = true;
     }
-    all[cleanToken] = rec;
-    saveDeviceBindings(all);
+    if (changed) {
+      rec.linkedTelegramIds = linked;
+      rec.updatedAt = nowIso;
+      all[cleanToken] = rec;
+      saveDeviceBindings(all);
+    }
 
     return {
       deviceToken: cleanToken,
@@ -1472,6 +1581,100 @@ async function creditReferralInSupabase(
   return { ok: true, bonusBdt: bonus };
 }
 
+let cachedActiveTaskRows: { value: Array<Record<string, unknown>>; expiresAt: number } | null = null;
+let tasksRowsInFlight: Promise<Array<Record<string, unknown>>> | null = null;
+let lastTasksSeedSyncAt = 0;
+const TASKS_CACHE_TTL_MS = 60_000;
+const TASKS_SYNC_INTERVAL_MS = 5 * 60_000;
+
+async function getCachedActiveTasksRows(
+  supabase: ReturnType<typeof getSupabase>,
+): Promise<Array<Record<string, unknown>>> {
+  const now = Date.now();
+  if (cachedActiveTaskRows && now < cachedActiveTaskRows.expiresAt) {
+    return cachedActiveTaskRows.value;
+  }
+  if (tasksRowsInFlight) {
+    return tasksRowsInFlight;
+  }
+
+  tasksRowsInFlight = (async () => {
+    const { data: taskRows } = await supabase
+      .from('tasks')
+      .select('*')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true });
+
+    let effectiveTaskRows = (taskRows || []) as Array<Record<string, unknown>>;
+
+    if (Date.now() - lastTasksSeedSyncAt >= TASKS_SYNC_INTERVAL_MS) {
+      lastTasksSeedSyncAt = Date.now();
+      const tasksNeedSync = SEED_TASKS.filter((seed) => {
+        const existing = effectiveTaskRows.find((t) => String(t.id) === seed.id);
+        if (!existing) return true;
+        if (Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001) return true;
+        if (Number(existing.daily_limit) !== seed.dailyLimit) return true;
+        if (Number(existing.cooldown_seconds) !== seed.cooldownSeconds) return true;
+        if (String(existing.action_url || '') !== String(seed.actionUrl || '')) return true;
+        if (Number(existing.sort_order) !== seed.sortOrder) return true;
+        if (String(existing.description || '') !== seed.description) return true;
+        if (
+          seed.id === 'adsgram-reward-1' &&
+          normalizeVideoBlockId(existing.adsgram_block_id, '') === ''
+        ) {
+          return true;
+        }
+        if (
+          seed.id === 'sponsored-task-1' &&
+          !/^task-\d+$/i.test(String(existing.adsgram_block_id || '').trim())
+        ) {
+          return true;
+        }
+        return false;
+      });
+      if (tasksNeedSync.length > 0) {
+        const { error: upsertErr } = await supabase.from('tasks').upsert(
+          tasksNeedSync.map((seed) => ({
+            id: seed.id,
+            title: seed.title,
+            title_bn: seed.titleBn,
+            description: seed.description,
+            category: seed.category,
+            reward_bdt: seed.rewardBdt,
+            daily_limit: seed.dailyLimit,
+            cooldown_seconds: seed.cooldownSeconds,
+            action_url: seed.actionUrl,
+            adsgram_block_id: seed.adsgramBlockId,
+            sort_order: seed.sortOrder,
+            is_active: true,
+          })),
+          { onConflict: 'id' },
+        );
+        if (!upsertErr) {
+          const { data: refreshedTasks } = await supabase
+            .from('tasks')
+            .select('*')
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true });
+          if (refreshedTasks) {
+            effectiveTaskRows = refreshedTasks as Array<Record<string, unknown>>;
+          }
+        }
+      }
+    }
+
+    cachedActiveTaskRows = {
+      value: effectiveTaskRows,
+      expiresAt: Date.now() + TASKS_CACHE_TTL_MS,
+    };
+    return effectiveTaskRows;
+  })().finally(() => {
+    tasksRowsInFlight = null;
+  });
+
+  return tasksRowsInFlight;
+}
+
 export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Promise<AppBootstrapPayload> {
   const settings = await getAppSettings();
   const botUsername = (process.env.TELEGRAM_BOT_USERNAME || 'leaftaru_bot').replace(/^@/, '');
@@ -1605,9 +1808,9 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
 
     const user = mapSupabaseUser(userRow);
 
-    const [{ data: taskRows }, { data: completionRows }, { data: refRows }, { data: wdRows }] =
+    const [taskRows, { data: completionRows }, { data: refRows }, { data: wdRows }] =
       await Promise.all([
-        supabase.from('tasks').select('*').eq('is_active', true).order('sort_order', { ascending: true }),
+        getCachedActiveTasksRows(supabase),
         supabase
           .from('task_completions')
           .select('task_id')
@@ -1627,59 +1830,7 @@ export async function ensureUserAndBootstrap(input: TelegramIdentityInput): Prom
           .limit(30),
       ]);
 
-    let effectiveTaskRows = (taskRows || []) as Array<Record<string, unknown>>;
-    const tasksNeedSync = SEED_TASKS.filter((seed) => {
-      const existing = effectiveTaskRows.find((t) => String(t.id) === seed.id);
-      if (!existing) return true;
-      if (Math.abs(Number(existing.reward_bdt) - seed.rewardBdt) > 0.001) return true;
-      if (Number(existing.daily_limit) !== seed.dailyLimit) return true;
-      if (Number(existing.cooldown_seconds) !== seed.cooldownSeconds) return true;
-      if (String(existing.action_url || '') !== String(seed.actionUrl || '')) return true;
-      if (Number(existing.sort_order) !== seed.sortOrder) return true;
-      if (String(existing.description || '') !== seed.description) return true;
-      if (
-        seed.id === 'adsgram-reward-1' &&
-        normalizeVideoBlockId(existing.adsgram_block_id, '') === ''
-      ) {
-        return true;
-      }
-      if (
-        seed.id === 'sponsored-task-1' &&
-        !/^task-\d+$/i.test(String(existing.adsgram_block_id || '').trim())
-      ) {
-        return true;
-      }
-      return false;
-    });
-    if (tasksNeedSync.length > 0) {
-      const { error: upsertErr } = await supabase.from('tasks').upsert(
-        tasksNeedSync.map((seed) => ({
-          id: seed.id,
-          title: seed.title,
-          title_bn: seed.titleBn,
-          description: seed.description,
-          category: seed.category,
-          reward_bdt: seed.rewardBdt,
-          daily_limit: seed.dailyLimit,
-          cooldown_seconds: seed.cooldownSeconds,
-          action_url: seed.actionUrl,
-          adsgram_block_id: seed.adsgramBlockId,
-          sort_order: seed.sortOrder,
-          is_active: true,
-        })),
-        { onConflict: 'id' },
-      );
-      if (!upsertErr) {
-        const { data: refreshedTasks } = await supabase
-          .from('tasks')
-          .select('*')
-          .eq('is_active', true)
-          .order('sort_order', { ascending: true });
-        if (refreshedTasks) {
-          effectiveTaskRows = refreshedTasks as Array<Record<string, unknown>>;
-        }
-      }
-    }
+    const effectiveTaskRows = taskRows;
 
     const counts = new Map<string, number>();
     for (const c of completionRows || []) {
