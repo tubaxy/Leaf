@@ -796,53 +796,73 @@ function saveLocalSettings(settings: AppSettings): void {
   fs.renameSync(tmp, SETTINGS_FILE);
 }
 
+let cachedAppSettings: { value: AppSettings; expiresAt: number } | null = null;
+let appSettingsInFlight: Promise<AppSettings> | null = null;
+const APP_SETTINGS_CACHE_TTL_MS = 30_000;
+
 export async function getAppSettings(): Promise<AppSettings> {
-  const local = loadLocalSettings();
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = getSupabase();
-      const { data, error } = await supabase
-        .from('app_settings')
-        .select('*')
-        .eq('id', 1)
-        .maybeSingle();
-      if (!error && data) {
-        return {
-          supportUrl: sanitizeHttpUrl(data.support_url).value,
-          channelUrl: sanitizeHttpUrl(data.channel_url).value,
-          paymentGroupUrl: sanitizeHttpUrl(data.payment_group_url).value,
-          channelChatId:
-            sanitizeChatId(data.channel_chat_id).value || local.channelChatId || '',
-          paymentGroupChatId:
-            sanitizeChatId(data.payment_group_chat_id).value || local.paymentGroupChatId || '',
-          globalNotice:
-            typeof data.global_notice === 'string'
-              ? data.global_notice.trim().slice(0, 600)
-              : '',
-          autoPaymentPostsEnabled:
-            typeof data.auto_payment_posts_enabled === 'boolean'
-              ? data.auto_payment_posts_enabled
-              : local.autoPaymentPostsEnabled ?? true,
-          minWithdrawReferrals:
-            data.min_withdraw_referrals !== undefined && data.min_withdraw_referrals !== null
-              ? sanitizeMinWithdrawReferrals(data.min_withdraw_referrals)
-              : local.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS,
-          adsgramBlockId:
-            normalizeVideoBlockId(data.adsgram_block_id, '') || local.adsgramBlockId || '',
-          adsgramBlockId2:
-            normalizeVideoBlockId(data.adsgram_block_id_2, '') || local.adsgramBlockId2 || '',
-          adsgramTaskBlockId:
-            normalizeTaskBlockId(data.adsgram_task_block_id, '') ||
-            local.adsgramTaskBlockId ||
-            '',
-          updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
-        };
-      }
-    } catch {
-      // Fallback to local file if app_settings table is not yet created
-    }
+  const now = Date.now();
+  if (cachedAppSettings && now < cachedAppSettings.expiresAt) {
+    return cachedAppSettings.value;
   }
-  return local;
+  if (appSettingsInFlight) {
+    return appSettingsInFlight;
+  }
+
+  appSettingsInFlight = (async () => {
+    const local = loadLocalSettings();
+    let resolved: AppSettings = local;
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = getSupabase();
+        const { data, error } = await supabase
+          .from('app_settings')
+          .select('*')
+          .eq('id', 1)
+          .maybeSingle();
+        if (!error && data) {
+          resolved = {
+            supportUrl: sanitizeHttpUrl(data.support_url).value,
+            channelUrl: sanitizeHttpUrl(data.channel_url).value,
+            paymentGroupUrl: sanitizeHttpUrl(data.payment_group_url).value,
+            channelChatId:
+              sanitizeChatId(data.channel_chat_id).value || local.channelChatId || '',
+            paymentGroupChatId:
+              sanitizeChatId(data.payment_group_chat_id).value || local.paymentGroupChatId || '',
+            globalNotice:
+              typeof data.global_notice === 'string'
+                ? data.global_notice.trim().slice(0, 600)
+                : '',
+            autoPaymentPostsEnabled:
+              typeof data.auto_payment_posts_enabled === 'boolean'
+                ? data.auto_payment_posts_enabled
+                : local.autoPaymentPostsEnabled ?? true,
+            minWithdrawReferrals:
+              data.min_withdraw_referrals !== undefined && data.min_withdraw_referrals !== null
+                ? sanitizeMinWithdrawReferrals(data.min_withdraw_referrals)
+                : local.minWithdrawReferrals ?? MIN_WITHDRAW_REFERRALS,
+            adsgramBlockId:
+              normalizeVideoBlockId(data.adsgram_block_id, '') || local.adsgramBlockId || '',
+            adsgramBlockId2:
+              normalizeVideoBlockId(data.adsgram_block_id_2, '') || local.adsgramBlockId2 || '',
+            adsgramTaskBlockId:
+              normalizeTaskBlockId(data.adsgram_task_block_id, '') ||
+              local.adsgramTaskBlockId ||
+              '',
+            updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
+          };
+        }
+      } catch {
+        // Fallback to local file if app_settings table is not yet created
+      }
+    }
+    cachedAppSettings = { value: resolved, expiresAt: Date.now() + APP_SETTINGS_CACHE_TTL_MS };
+    return resolved;
+  })().finally(() => {
+    appSettingsInFlight = null;
+  });
+
+  return appSettingsInFlight;
 }
 
 export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
@@ -928,6 +948,7 @@ export async function saveAppSettings(input: Partial<AppSettings>): Promise<{
   };
 
   saveLocalSettings(nextSettings);
+  cachedAppSettings = { value: nextSettings, expiresAt: Date.now() + APP_SETTINGS_CACHE_TTL_MS };
 
   if (isSupabaseConfigured()) {
     try {
@@ -1237,7 +1258,7 @@ function saveLocalDb(db: LocalDbSchema): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   const tmp = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
+  fs.writeFileSync(tmp, JSON.stringify(db), 'utf8');
   fs.renameSync(tmp, DATA_FILE);
 }
 

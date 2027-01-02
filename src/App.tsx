@@ -84,6 +84,7 @@ export default function App() {
   } | null>(null);
   const refreshingRef = useRef(false);
   const adWatchLockRef = useRef(false);
+  const lastBootstrapSyncRef = useRef(0);
 
   const showToast = useCallback((kind: 'success' | 'error', text: string) => {
     setToast({ kind, text });
@@ -92,9 +93,11 @@ export default function App() {
     }, 3200);
   }, []);
 
-  const refreshBootstrapSilently = useCallback(async () => {
+  const refreshBootstrapSilently = useCallback(async (force = false) => {
     if (refreshingRef.current) return;
+    if (!force && Date.now() - lastBootstrapSyncRef.current < 15_000) return;
     refreshingRef.current = true;
+    lastBootstrapSyncRef.current = Date.now();
     try {
       const payload = await fetchBootstrap();
       setData((prev) => {
@@ -152,17 +155,17 @@ export default function App() {
   useEffect(() => {
     if (!data) return;
     const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshBootstrapSilently();
+      if (document.visibilityState === 'visible' && !adWatchLockRef.current) {
+        void refreshBootstrapSilently(false);
       }
     };
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshBootstrapSilently();
+      if (document.visibilityState === 'visible' && !adWatchLockRef.current) {
+        void refreshBootstrapSilently(false);
       }
-    }, 10_000);
+    }, 60_000);
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
