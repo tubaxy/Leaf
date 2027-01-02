@@ -23,10 +23,14 @@ import {
   submitWithdrawal,
 } from './lib/api.ts';
 import {
+  acquireAdFlowLock,
   getTelegramStartParam,
   initTelegramWebApp,
+  isAdFlowActive,
+  markAdFlowCompleted,
   normalizeAdsgramVideoBlockId,
   openExternalLink,
+  releaseAdFlowLock,
   shareTelegramUrl,
   triggerHaptic,
   tryShowAdsgramSdk,
@@ -43,6 +47,13 @@ import { AdGuardTutorialModal } from './components/AdGuardTutorialModal.tsx';
 import { AdLoadTimeoutModal } from './components/AdLoadTimeoutModal.tsx';
 import { GlobalNoticeModal } from './components/GlobalNoticeModal.tsx';
 import { SupportWidget } from './components/SupportWidget.tsx';
+import {
+  getDueHouseAd,
+  markHouseAdShown,
+  preloadDueHouseAdImage,
+  SponsoredAdInterstitial,
+  type SponsoredHouseAd,
+} from './components/SponsoredAdInterstitial.tsx';
 import { checkAdGuardDnsBlock, isAnyAdSdkLoaded, reloadAdsgramSdkScript } from './lib/adguard.ts';
 
 const NAV_ITEMS: { id: TabKey; label: string; icon: typeof Home }[] = [
@@ -67,6 +78,10 @@ export default function App() {
   const [adTimeoutModalOpen, setAdTimeoutModalOpen] = useState(false);
   const [adRetryNonce, setAdRetryNonce] = useState(0);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [houseAdState, setHouseAdState] = useState<{
+    task: TaskItem;
+    ad: SponsoredHouseAd;
+  } | null>(null);
   const refreshingRef = useRef(false);
   const adWatchLockRef = useRef(false);
 
@@ -174,6 +189,12 @@ export default function App() {
     };
   }, [Boolean(data)]);
 
+  // Preload 5-hour sponsored creative in the background when due
+  useEffect(() => {
+    if (!data) return;
+    preloadDueHouseAdImage();
+  }, [Boolean(data)]);
+
   // Automatically clear any stale AdGuard warning as soon as either ad SDK becomes available
   useEffect(() => {
     if (!adGuardBlocked) return;
@@ -226,7 +247,21 @@ export default function App() {
           setActiveTab('tasks');
           return;
         }
-        if (adWatchLockRef.current) return;
+        if (adWatchLockRef.current || isAdFlowActive()) return;
+
+        // Strictly mutually exclusive: if the 5-hour sponsored interstitial is due,
+        // run ONLY it — never trigger Adsgram or Monetag on the same click.
+        const tgPresent = Boolean(window.Telegram?.WebApp?.initData);
+        const dueHouseAd = tgPresent ? getDueHouseAd() : null;
+        if (dueHouseAd) {
+          if (!acquireAdFlowLock()) return;
+          adWatchLockRef.current = true;
+          markHouseAdShown(dueHouseAd.id);
+          setBusyTaskId(task.id);
+          setHouseAdState({ task, ad: dueHouseAd });
+          return;
+        }
+
         adWatchLockRef.current = true;
         const blockId =
           normalizeAdsgramVideoBlockId(task.adsgramBlockId) ||
@@ -288,6 +323,36 @@ export default function App() {
       await finishTaskCompletion(task, 'adsgram');
     },
     [finishTaskCompletion],
+  );
+
+  const handleHouseAdFinish = useCallback(
+    async (completed: boolean) => {
+      const current = houseAdState;
+      setHouseAdState(null);
+      if (!current) {
+        releaseAdFlowLock();
+        adWatchLockRef.current = false;
+        setBusyTaskId(null);
+        return;
+      }
+      try {
+        if (completed) {
+          markAdFlowCompleted();
+          await finishTaskCompletion(current.task, 'adsgram');
+        } else {
+          triggerHaptic('error');
+          showToast(
+            'error',
+            'অ্যাড সম্পূর্ণ দেখার আগেই বন্ধ করা হয়েছে। বোনাস পেতে পুরো অ্যাড দেখুন।',
+          );
+        }
+      } finally {
+        releaseAdFlowLock();
+        adWatchLockRef.current = false;
+        setBusyTaskId(null);
+      }
+    },
+    [finishTaskCompletion, houseAdState, showToast],
   );
 
   const handleSponsoredTaskReward = useCallback(() => {
@@ -601,7 +666,7 @@ export default function App() {
       {!isTreeView && <SupportWidget settings={data.settings} />}
 
       {/* Global Notice Popup (once every 2 hours on Dashboard) */}
-      {activeTab === 'home' && !data.multiAccountDetected && (
+      {activeTab === 'home' && !data.multiAccountDetected && !houseAdState && (
         <GlobalNoticeModal notice={data.settings?.globalNotice} />
       )}
 
@@ -658,7 +723,7 @@ export default function App() {
 
       {/* AdGuard DNS Warning & Off Tutorial Modal */}
       <AdGuardTutorialModal
-        open={adGuardModalOpen}
+        open={adGuardModalOpen && !houseAdState}
         detectedBlocked={adGuardBlocked}
         onClose={() => setAdGuardModalOpen(false)}
         onResolved={() => {
@@ -671,7 +736,7 @@ export default function App() {
 
       {/* 5-Minute Ad Load Timeout Popup */}
       <AdLoadTimeoutModal
-        open={adTimeoutModalOpen}
+        open={adTimeoutModalOpen && !houseAdState}
         onClose={() => setAdTimeoutModalOpen(false)}
         onRetry={() => {
           setAdTimeoutModalOpen(false);
@@ -685,6 +750,12 @@ export default function App() {
         task={adModalTask}
         onClose={() => setAdModalTask(null)}
         onRewardReady={handleAdModalClaim}
+      />
+
+      {/* 5-Hour Sponsored Rewarded Interstitial (mutually exclusive with Adsgram & Monetag) */}
+      <SponsoredAdInterstitial
+        ad={houseAdState?.ad ?? null}
+        onFinish={handleHouseAdFinish}
       />
 
       {/* Toast */}

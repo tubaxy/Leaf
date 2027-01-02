@@ -267,6 +267,10 @@ export function getAdsgramCooldownRemainingMs(): number {
   return Math.max(0, 5200 - (Date.now() - lastAdCompletedAt));
 }
 
+export function markAdFlowCompleted(): void {
+  lastAdCompletedAt = Date.now();
+}
+
 interface SingleAttemptResult {
   done: boolean;
   adStarted: boolean;
@@ -588,6 +592,20 @@ export async function tryShowMonetagRewardedInterstitial(): Promise<{
 
 let adFlowInProgress = false;
 let lastAdsgramFailureAt = 0;
+
+export function isAdFlowActive(): boolean {
+  return adFlowInProgress;
+}
+
+export function acquireAdFlowLock(): boolean {
+  if (adFlowInProgress) return false;
+  adFlowInProgress = true;
+  return true;
+}
+
+export function releaseAdFlowLock(): void {
+  adFlowInProgress = false;
+}
 
 /**
  * Always prioritizes Adsgram first. Tries Adsgram for up to 12 seconds

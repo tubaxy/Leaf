@@ -250,13 +250,146 @@
   animation: supportPulseRing 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+/* Animated Sponsored Ad Interstitial */
+@keyframes spAdFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spAdSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes spAdItemIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes spAdKenBurns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.075) translate3d(-1.5%, -1%, 0);
+  }
+  100% {
+    transform: scale(1.03) translate3d(1.5%, 0.5%, 0);
+  }
+}
+
+@keyframes spAdShimmer {
+  0% {
+    transform: translateX(-130%) skewX(-20deg);
+  }
+  45%, 100% {
+    transform: translateX(260%) skewX(-20deg);
+  }
+}
+
+@keyframes spAdPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes spAdGlowDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translate3d(18px, -14px, 0) scale(1.12);
+    opacity: 0.65;
+  }
+}
+
+.sp-ad-fade {
+  animation: spAdFadeIn 260ms ease-out both;
+}
+
+.sp-ad-card {
+  animation: spAdSlideUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-ad-item {
+  opacity: 0;
+  animation: spAdItemIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.sp-ad-kenburns {
+  will-change: transform;
+  animation: spAdKenBurns 14s ease-in-out infinite alternate;
+}
+
+.sp-ad-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.sp-ad-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 100%
+  );
+  animation: spAdShimmer 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.sp-ad-pop {
+  animation: spAdPopIn 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-ad-glow {
+  will-change: transform, opacity;
+  animation: spAdGlowDrift 8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-leaf-outline,
   .animate-leaf-vein,
   .animate-leaf-fill,
   .animate-leaf-sway,
   .animate-support-float,
-  .animate-support-ring {
+  .animate-support-ring,
+  .sp-ad-fade,
+  .sp-ad-card,
+  .sp-ad-item,
+  .sp-ad-kenburns,
+  .sp-ad-shimmer::after,
+  .sp-ad-pop,
+  .sp-ad-glow {
     animation: none !important;
     stroke-dashoffset: 0 !important;
     opacity: 1 !important;
