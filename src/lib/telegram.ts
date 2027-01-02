@@ -596,6 +596,7 @@ export async function tryShowMonetagRewardedInterstitial(): Promise<{
 }
 
 export const CLEANADS_PLACEMENT_ID = 'pl_P2Oy1mrwLASv';
+export const CLEANADS_ENABLED = false; // Set to true once CleanAds approves the app
 export const CLEANADS_TEST_MODE = false;
 
 export async function tryShowCleanAdsRewarded(
@@ -740,14 +741,16 @@ export async function tryShowAdsgramSdk(
       network?: 'cleanads' | 'monetag';
       message?: string;
     }> => {
-      const cleanAdsRes = await tryShowCleanAdsRewarded(userId);
-      if (cleanAdsRes.done) {
-        lastAdCompletedAt = Date.now();
-        return { usedSdk: true, done: true, network: 'cleanads', message: '' };
-      }
-      // If a real CleanAds ad played and user closed early, never stack Monetag on top
-      if (cleanAdsRes.usedSdk && !cleanAdsRes.noFillOrError) {
-        return { ...cleanAdsRes, network: 'cleanads' };
+      if (CLEANADS_ENABLED) {
+        const cleanAdsRes = await tryShowCleanAdsRewarded(userId);
+        if (cleanAdsRes.done) {
+          lastAdCompletedAt = Date.now();
+          return { usedSdk: true, done: true, network: 'cleanads', message: '' };
+        }
+        // If a real CleanAds ad played and user closed early, never stack Monetag on top
+        if (cleanAdsRes.usedSdk && !cleanAdsRes.noFillOrError) {
+          return { ...cleanAdsRes, network: 'cleanads' };
+        }
       }
 
       const monetagRes = await tryShowMonetagRewardedInterstitial();
@@ -789,12 +792,14 @@ export async function tryShowAdsgramSdk(
         return { ...monetagPrimary, network: 'monetag' };
       }
       if (!initialId) {
-        const cleanAdsBackup = await tryShowCleanAdsRewarded(userId);
-        if (cleanAdsBackup.done) {
-          lastAdCompletedAt = Date.now();
-          return { usedSdk: true, done: true, network: 'cleanads', message: '' };
+        if (CLEANADS_ENABLED) {
+          const cleanAdsBackup = await tryShowCleanAdsRewarded(userId);
+          if (cleanAdsBackup.done) {
+            lastAdCompletedAt = Date.now();
+            return { usedSdk: true, done: true, network: 'cleanads', message: '' };
+          }
+          if (cleanAdsBackup.usedSdk) return { ...cleanAdsBackup, network: 'cleanads' };
         }
-        if (cleanAdsBackup.usedSdk) return { ...cleanAdsBackup, network: 'cleanads' };
         return monetagPrimary.usedSdk
           ? { ...monetagPrimary, network: 'monetag' }
           : { usedSdk: false, done: false, reason: 'unconfigured' };
