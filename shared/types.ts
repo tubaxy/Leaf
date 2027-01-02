@@ -227,6 +227,8 @@ export interface AdminBroadcastJob {
   finishedAt?: string;
   lastError?: string;
   messagePreview: string;
+  target?: 'all' | 'pending_withdrawals_9h';
+  minPendingHours?: number;
 }
 
 export interface AdminAuditReferrer {

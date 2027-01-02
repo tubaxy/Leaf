@@ -23,6 +23,7 @@ import {
   getAdminOverview,
   getAdminUserAudit,
   getBroadcastJobStatus,
+  getPendingWithdrawalBroadcastCount,
   hatchBirdEggForUser,
   isSupabaseConfigured,
   listAdminGiftCodes,
@@ -984,6 +985,22 @@ async function startServer() {
     res.json({ ok: true, job: getBroadcastJobStatus() });
   });
 
+  app.get('/api/admin/broadcast/pending-count', async (req: Request, res: Response) => {
+    const access = resolveAdminAccess(req);
+    if (!access.authorized) {
+      res.status(401).json({ ok: false, error: 'Admin authentication required.' });
+      return;
+    }
+    try {
+      const hours = Number(req.query.hours ?? 9);
+      const summary = await getPendingWithdrawalBroadcastCount(hours);
+      res.json({ ok: true, ...summary });
+    } catch (err) {
+      console.error('Pending broadcast count error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to count pending withdrawal users.' });
+    }
+  });
+
   app.post('/api/admin/broadcast', async (req: Request, res: Response) => {
     const access = resolveAdminAccess(req);
     if (!access.authorized) {
@@ -1002,6 +1019,8 @@ async function startServer() {
         customButtonUrl: req.body?.customButtonUrl,
         includeBanned: req.body?.includeBanned,
         testTelegramId: req.body?.testTelegramId,
+        target: req.body?.target,
+        minPendingHours: req.body?.minPendingHours,
       });
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err) {

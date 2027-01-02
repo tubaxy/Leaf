@@ -149,6 +149,14 @@ export default function AdminPanel() {
     ok: boolean;
     text: string;
   } | null>(null);
+  const [broadcastTarget, setBroadcastTarget] = useState<'all' | 'pending_withdrawals_9h'>('all');
+  const [broadcastPendingHours, setBroadcastPendingHours] = useState(9);
+  const [pendingBroadcastSummary, setPendingBroadcastSummary] = useState<{
+    count: number;
+    withdrawalCount: number;
+    minHours: number;
+  } | null>(null);
+  const [pendingCountLoading, setPendingCountLoading] = useState(false);
 
   const [giftCodeInput, setGiftCodeInput] = useState('');
   const [giftRewardInput, setGiftRewardInput] = useState('10');
@@ -695,10 +703,43 @@ export default function AdminPanel() {
     }
   }, [buildHeaders]);
 
+  const fetchPendingBroadcastCount = useCallback(
+    async (hoursValue?: number) => {
+      const targetHours = Math.max(1, Math.min(720, Math.round(hoursValue ?? broadcastPendingHours)));
+      setPendingCountLoading(true);
+      try {
+        const res = await fetch(`/api/admin/broadcast/pending-count?hours=${targetHours}`, {
+          credentials: 'include',
+          headers: buildHeaders(false),
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          count?: number;
+          withdrawalCount?: number;
+          minHours?: number;
+        };
+        if (json.ok && typeof json.count === 'number') {
+          setPendingBroadcastSummary({
+            count: json.count,
+            withdrawalCount: json.withdrawalCount ?? json.count,
+            minHours: json.minHours ?? targetHours,
+          });
+        }
+      } catch {
+        // ignore transient fetch error
+      } finally {
+        setPendingCountLoading(false);
+      }
+    },
+    [broadcastPendingHours, buildHeaders],
+  );
+
   useEffect(() => {
     if (!authenticated || tab !== 'broadcast') return;
     void fetchBroadcastStatus();
-  }, [authenticated, tab, fetchBroadcastStatus]);
+    void fetchPendingBroadcastCount(broadcastPendingHours);
+  }, [authenticated, tab, fetchBroadcastStatus, fetchPendingBroadcastCount, broadcastPendingHours]);
 
   useEffect(() => {
     if (!authenticated || broadcastJob?.status !== 'running') return;
@@ -732,6 +773,8 @@ export default function AdminPanel() {
           includeMiniAppButton: broadcastIncludeAppBtn,
           customButtonText: broadcastBtnText.trim(),
           customButtonUrl: broadcastBtnUrl.trim(),
+          target: broadcastTarget,
+          minPendingHours: broadcastPendingHours,
           ...(testOnly ? { testTelegramId: broadcastTestId.trim() } : {}),
         }),
       });
@@ -2307,17 +2350,124 @@ export default function AdminPanel() {
                 </span>
                 <div>
                   <h2 className="text-base font-extrabold text-[#0C2316]">
-                    In-Chat Broadcast (All Users)
+                    {broadcastTarget === 'pending_withdrawals_9h'
+                      ? `Special Broadcast (Pending Withdraw ${broadcastPendingHours}h+)`
+                      : 'In-Chat Broadcast (All Users)'}
                   </h2>
                   <p className="text-xs text-[#506C5B]">
-                    @leaftaru_bot চ্যাটে সরাসরি সব মেম্বারকে নোটিশ বা অফার পাঠান।
+                    {broadcastTarget === 'pending_withdrawals_9h'
+                      ? `যাদের উইথড্র ${broadcastPendingHours} ঘণ্টার বেশি Pending আছে শুধু তাদের DM পাঠান।`
+                      : '@leaftaru_bot চ্যাটে সরাসরি সব মেম্বারকে নোটিশ বা অফার পাঠান।'}
                   </p>
                 </div>
               </div>
-              <span className="rounded-full border border-[#CBE6D0] bg-[#ECF8EE] px-3 py-1 text-xs font-bold text-[#15803D]">
-                {stats.totalUsers.toLocaleString()} Users
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                  broadcastTarget === 'pending_withdrawals_9h'
+                    ? 'border-[#FCD34D] bg-[#FFFBEB] text-[#B45309]'
+                    : 'border-[#CBE6D0] bg-[#ECF8EE] text-[#15803D]'
+                }`}
+              >
+                {broadcastTarget === 'pending_withdrawals_9h'
+                  ? `${pendingBroadcastSummary?.count ?? 0} Stuck Users`
+                  : `${stats.totalUsers.toLocaleString()} Users`}
               </span>
             </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setBroadcastTarget('all');
+                  setBroadcastFeedback(null);
+                }}
+                className={`flex flex-col items-start rounded-2xl border p-3 text-left transition-all ${
+                  broadcastTarget === 'all'
+                    ? 'border-[#15803D] bg-[#ECF8EE] ring-2 ring-[#15803D]/15'
+                    : 'border-[#DCECE0] bg-white hover:bg-[#F7FBF8]'
+                }`}
+              >
+                <span className="text-xs font-extrabold text-[#0C2316]">All Users</span>
+                <span className="mt-0.5 text-[11px] text-[#506C5B]">
+                  {stats.totalUsers.toLocaleString()} জন ইউজার
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBroadcastTarget('pending_withdrawals_9h');
+                  setBroadcastFeedback(null);
+                  void fetchPendingBroadcastCount(broadcastPendingHours);
+                }}
+                className={`flex flex-col items-start rounded-2xl border p-3 text-left transition-all ${
+                  broadcastTarget === 'pending_withdrawals_9h'
+                    ? 'border-[#D97706] bg-[#FFFBEB] ring-2 ring-[#D97706]/15'
+                    : 'border-[#DCECE0] bg-white hover:bg-[#FFFDF5]'
+                }`}
+              >
+                <span className="text-xs font-extrabold text-[#92400E]">
+                  Pending Withdraw ({broadcastPendingHours}h+)
+                </span>
+                <span className="mt-0.5 text-[11px] text-[#B45309]">
+                  {pendingCountLoading
+                    ? 'গণনা হচ্ছে...'
+                    : `${pendingBroadcastSummary?.count ?? 0} জন ইউজার (${pendingBroadcastSummary?.withdrawalCount ?? 0} রিকোয়েস্ট)`}
+                </span>
+              </button>
+            </div>
+
+            {broadcastTarget === 'pending_withdrawals_9h' && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F5D799] bg-[#FFFBEB] p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="broadcast-pending-hours"
+                    className="text-xs font-bold text-[#92400E]"
+                  >
+                    Pending সময় (ঘণ্টা+):
+                  </label>
+                  <input
+                    id="broadcast-pending-hours"
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={broadcastPendingHours}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(720, Number(e.target.value) || 9));
+                      setBroadcastPendingHours(val);
+                    }}
+                    className="h-8 w-20 rounded-lg border border-[#F5C563] bg-white px-2 text-center text-xs font-extrabold text-[#78350F] outline-none focus:border-[#D97706]"
+                  />
+                  <button
+                    type="button"
+                    disabled={pendingCountLoading}
+                    onClick={() => void fetchPendingBroadcastCount(broadcastPendingHours)}
+                    className="flex h-8 items-center gap-1 rounded-lg border border-[#F5C563] bg-white px-2.5 text-[11px] font-bold text-[#92400E] hover:bg-[#FEF3C7] disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${pendingCountLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBroadcastMessage(
+                      `⏳ আপনার উইথড্র রিকোয়েস্ট আপডেট\n\nপ্রিয় ইউজার,\nআপনার উইথড্র রিকোয়েস্টটি ${broadcastPendingHours} ঘণ্টার বেশি সময় ধরে Pending রয়েছে। আমাদের টিম যাচাই করছে — অনুগ্রহ করে আর কিছুক্ষণ অপেক্ষা করুন। ধৈর্য ধরার জন্য ধন্যবাদ!`,
+                    );
+                    if (!broadcastBtnText.trim()) {
+                      setBroadcastBtnText('📢 পেমেন্ট আপডেট / সাপোর্ট');
+                    }
+                    if (!broadcastBtnUrl.trim()) {
+                      setBroadcastBtnUrl(settingsForm.supportUrl || settingsForm.channelUrl || '');
+                    }
+                  }}
+                  className="rounded-lg bg-[#D97706] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#B45309]"
+                >
+                  Sample Message বসান
+                </button>
+              </div>
+            )}
 
             <div className="mt-5 space-y-4">
               <div>
@@ -2424,6 +2574,20 @@ export default function AdminPanel() {
                         <p className="whitespace-pre-wrap break-words">{rest}</p>
                       )}
                     </div>
+                    {(broadcastBtnText.trim() || broadcastIncludeAppBtn) && (
+                      <div className="mt-2 space-y-1.5">
+                        {broadcastBtnText.trim() && broadcastBtnUrl.trim() && (
+                          <div className="rounded-lg border border-[#CBE6D0] bg-[#F4FAF5] px-3 py-1.5 text-center text-[11px] font-bold text-[#0F766E]">
+                            {broadcastBtnText.trim()}
+                          </div>
+                        )}
+                        {broadcastIncludeAppBtn && (
+                          <div className="rounded-lg border border-[#CBE6D0] bg-[#ECF8EE] px-3 py-1.5 text-center text-[11px] font-bold text-[#15803D]">
+                            ইনকাম করুন | LEAF 🍃
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -2467,15 +2631,26 @@ export default function AdminPanel() {
                   broadcastBusy ||
                   broadcastTestBusy ||
                   broadcastJob?.status === 'running' ||
-                  !broadcastMessage.trim()
+                  !broadcastMessage.trim() ||
+                  (broadcastTarget === 'pending_withdrawals_9h' &&
+                    (pendingBroadcastSummary?.count ?? 0) === 0)
                 }
                 onClick={() => void handleSendBroadcast(false)}
-                className="leaf-btn-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60"
+                className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold text-white transition-all disabled:opacity-60 ${
+                  broadcastTarget === 'pending_withdrawals_9h'
+                    ? 'bg-gradient-to-r from-[#D97706] to-[#B45309] shadow-sm hover:brightness-105'
+                    : 'leaf-btn-primary'
+                }`}
               >
                 {broadcastBusy || broadcastJob?.status === 'running' ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Broadcasting to Users...
+                  </>
+                ) : broadcastTarget === 'pending_withdrawals_9h' ? (
+                  <>
+                    <Send className="h-4 w-4" />
+                    Send to Stuck Withdraw Users ({pendingBroadcastSummary?.count ?? 0} · {broadcastPendingHours}h+)
                   </>
                 ) : (
                   <>
@@ -2506,7 +2681,11 @@ export default function AdminPanel() {
                 <div className="rounded-2xl border border-[#CBE6D0] bg-white p-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#0C2316]">
-                      Broadcast Status:{' '}
+                      Broadcast Status
+                      {broadcastJob.target === 'pending_withdrawals_9h'
+                        ? ` (Pending ${broadcastJob.minPendingHours ?? 9}h+)`
+                        : ' (All Users)'}
+                      :{' '}
                       <span
                         className={
                           broadcastJob.status === 'completed'

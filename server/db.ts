@@ -3884,6 +3884,95 @@ async function getBroadcastRecipientIds(includeBanned = false): Promise<number[]
   return Array.from(uniqueIds);
 }
 
+function normalizePendingHours(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 9;
+  return Math.max(1, Math.min(720, Math.round(n)));
+}
+
+async function getPendingWithdrawalRecipientDetails(
+  minHours = 9,
+  includeBanned = false,
+): Promise<{ telegramIds: number[]; withdrawalCount: number; minHours: number }> {
+  const safeHours = normalizePendingHours(minHours);
+  const cutoffMs = Date.now() - safeHours * 60 * 60 * 1000;
+  const cutoffIso = new Date(cutoffMs).toISOString();
+  const uniqueIds = new Set<number>();
+  let withdrawalCount = 0;
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabase();
+    const pageSize = 500;
+    let offset = 0;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('withdrawals')
+        .select('id, created_at, user:user_id(telegram_id, is_banned)')
+        .eq('status', 'pending')
+        .lte('created_at', cutoffIso)
+        .order('created_at', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+
+      if (error || !data || data.length === 0) break;
+
+      for (const row of data as Array<Record<string, unknown>>) {
+        const userField = row.user;
+        const userObj = Array.isArray(userField)
+          ? (userField[0] as Record<string, unknown> | undefined)
+          : (userField as Record<string, unknown> | null | undefined);
+        if (!userObj) continue;
+        if (!includeBanned && Boolean(userObj.is_banned)) continue;
+        const tgId = Number(userObj.telegram_id);
+        if (Number.isSafeInteger(tgId) && tgId > 0) {
+          withdrawalCount += 1;
+          uniqueIds.add(tgId);
+        }
+      }
+
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return {
+      telegramIds: Array.from(uniqueIds),
+      withdrawalCount,
+      minHours: safeHours,
+    };
+  }
+
+  const db = loadLocalDb();
+  const userById = new Map(db.users.map((u) => [u.id, u]));
+  for (const w of db.withdrawals) {
+    if (w.status !== 'pending') continue;
+    const createdMs = Date.parse(w.createdAt || '');
+    if (!Number.isFinite(createdMs) || createdMs > cutoffMs) continue;
+    const u = userById.get(w.userId);
+    if (!u) continue;
+    if (!includeBanned && u.isBanned) continue;
+    if (Number.isSafeInteger(u.telegramId) && u.telegramId > 0) {
+      withdrawalCount += 1;
+      uniqueIds.add(u.telegramId);
+    }
+  }
+  return {
+    telegramIds: Array.from(uniqueIds),
+    withdrawalCount,
+    minHours: safeHours,
+  };
+}
+
+export async function getPendingWithdrawalBroadcastCount(
+  minHours = 9,
+): Promise<{ count: number; withdrawalCount: number; minHours: number }> {
+  const res = await getPendingWithdrawalRecipientDetails(minHours, false);
+  return {
+    count: res.telegramIds.length,
+    withdrawalCount: res.withdrawalCount,
+    minHours: res.minHours,
+  };
+}
+
 function buildBroadcastReplyMarkup(params: {
   includeMiniAppButton: boolean;
   customButtonText: string;
@@ -3977,6 +4066,8 @@ export async function triggerAdminBroadcast(input: {
   customButtonUrl?: unknown;
   includeBanned?: unknown;
   testTelegramId?: unknown;
+  target?: unknown;
+  minPendingHours?: unknown;
 }): Promise<{
   ok: boolean;
   error?: string;
@@ -4061,11 +4152,21 @@ export async function triggerAdminBroadcast(input: {
     };
   }
 
-  const recipients = await getBroadcastRecipientIds(includeBanned);
+  const target: 'all' | 'pending_withdrawals_9h' =
+    input.target === 'pending_withdrawals_9h' ? 'pending_withdrawals_9h' : 'all';
+  const minPendingHours = normalizePendingHours(input.minPendingHours);
+
+  const recipients =
+    target === 'pending_withdrawals_9h'
+      ? (await getPendingWithdrawalRecipientDetails(minPendingHours, includeBanned)).telegramIds
+      : await getBroadcastRecipientIds(includeBanned);
   if (recipients.length === 0) {
     return {
       ok: false,
-      error: 'ব্রডকাস্ট পাঠানোর মতো কোনো Telegram ইউজার পাওয়া যায়নি।',
+      error:
+        target === 'pending_withdrawals_9h'
+          ? `${minPendingHours} ঘণ্টার বেশি Pending থাকা কোনো উইথড্র ইউজার পাওয়া যায়নি।`
+          : 'ব্রডকাস্ট পাঠানোর মতো কোনো Telegram ইউজার পাওয়া যায়নি।',
     };
   }
 
@@ -4079,6 +4180,8 @@ export async function triggerAdminBroadcast(input: {
     failed: 0,
     startedAt: new Date().toISOString(),
     messagePreview: rawMessage.slice(0, 120),
+    target,
+    ...(target === 'pending_withdrawals_9h' ? { minPendingHours } : {}),
   };
   activeBroadcastJob = job;
 
