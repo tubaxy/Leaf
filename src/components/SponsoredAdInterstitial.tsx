@@ -38,7 +38,7 @@ export const SPONSORED_HOUSE_ADS: SponsoredHouseAd[] = [
     closingText: 'আজই শুরু করুন!',
     ctaLabel: 'শুরু করুন',
     imageUrl: 'https://i.ibb.co.com/4wJ2btdd/IMG-20270102-122253-161.jpg',
-    targetUrl: 'https://www.inspireq.store',
+    targetUrl: 'https://www.inspireq.store/signup?ref=IQGJLDQQ0',
     durationSeconds: 30,
     supplierName: 'CX Ad Inc',
   },
