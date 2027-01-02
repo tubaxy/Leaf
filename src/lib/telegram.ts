@@ -65,8 +65,6 @@ declare global {
   }
 }
 
-export const CLEANADS_PLACEMENT_ID = 'pl_P2Oy1mrwLASv';
-
 export function initTelegramWebApp() {
   const tg = window.Telegram?.WebApp;
   if (!tg) return;
@@ -597,8 +595,12 @@ export async function tryShowMonetagRewardedInterstitial(): Promise<{
   }
 }
 
+export const CLEANADS_PLACEMENT_ID = 'pl_P2Oy1mrwLASv';
+export const CLEANADS_TEST_MODE = false;
+
 export async function tryShowCleanAdsRewarded(
   userId?: number | string,
+  testMode = CLEANADS_TEST_MODE,
 ): Promise<{
   usedSdk: boolean;
   done: boolean;
@@ -626,7 +628,7 @@ export async function tryShowCleanAdsRewarded(
     const ad = window.CleanAds.init({
       placementId: CLEANADS_PLACEMENT_ID,
       userId: cleanUserId,
-      test: false,
+      test: testMode,
     });
     await Promise.race([
       ad.show(),

@@ -34,6 +34,7 @@ import {
   shareTelegramUrl,
   triggerHaptic,
   tryShowAdsgramSdk,
+  tryShowCleanAdsRewarded,
 } from './lib/telegram.ts';
 import { LeafLogo } from './components/LeafLogo.tsx';
 import { AmbientLeafBackdrop } from './components/LeafCardEffects.tsx';
@@ -175,6 +176,27 @@ export default function App() {
     if (!data) return;
     preloadDueHouseAdImage();
   }, [Boolean(data)]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('cleanads_test') !== '1') return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      void tryShowCleanAdsRewarded(0, true).then((res) => {
+        if (cancelled) return;
+        if (res.usedSdk) {
+          showToast('success', 'CleanAds test request পাঠানো হয়েছে! Dashboard refresh করে দেখুন।');
+        } else {
+          showToast('error', res.message || 'CleanAds SDK লোড হয়নি।');
+        }
+      });
+    }, 800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showToast]);
 
   const handleAdLoadTimeout = useCallback(() => {
     triggerHaptic('error');
